@@ -1,0 +1,7 @@
+{
+  "name": "tg-sensor-lab",
+  "private": true,
+  "description": "Диагностический стенд датчиков телефона для Telegram Mini App",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "scripts": { "test": "node --test --test-reporter=spec tests/core.test.js" }
+}

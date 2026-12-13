@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Стенд датчиков: подброс телефона</title>
+<!--
+  Диагностический стенд датчиков для Telegram Mini App.
+  Copyright (c) 2026 <ИМЯ АВТОРА>. Все права защищены.
+  Лицензия: PolyForm Noncommercial 1.0.0 (см. LICENSE.md).
+  Коммерческое использование без разрешения автора запрещено.
+-->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #0e1116);
+    --bg2: var(--tg-theme-secondary-bg-color, #171b22);
+    --text: var(--tg-theme-text-color, #e8eaed);
+    --hint: var(--tg-theme-hint-color, #8b949e);
+    --btn: var(--tg-theme-button-color, #2f81f7);
+    --btn-text: var(--tg-theme-button-text-color, #ffffff);
+    --link: var(--tg-theme-link-color, #58a6ff);
+    --pass: #2ea043; --warn: #d29922; --fail: #f85149; --none: #6e7681;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding:
+      calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px) + 10px)
+      calc(var(--tg-safe-area-inset-right, 0px) + 14px)
+      calc(var(--tg-safe-area-inset-bottom, 0px) + 24px)
+      calc(var(--tg-safe-area-inset-left, 0px) + 14px);
+    -webkit-user-select: none; user-select: none; }
+  h1 { font-size: 20px; margin: 4px 0 10px; }
+  h2 { font-size: 20px; margin: 6px 0 8px; }
+  h3 { font-size: 16px; margin: 14px 0 6px; }
+  .bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .seg { display: flex; background: var(--bg2); border-radius: 12px; padding: 3px; }
+  .seg button { border: 0; background: transparent; color: var(--text); font-size: 15px; font-weight: 600;
+    padding: 10px 14px; border-radius: 9px; min-width: 64px; }
+  .seg button.on { background: var(--btn); color: var(--btn-text); }
+  .card { background: var(--bg2); border-radius: 14px; padding: 12px 14px; margin: 10px 0; }
+  .tc { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+    border: 0; text-align: left; color: var(--text); background: var(--bg2); border-radius: 14px;
+    padding: 16px 14px; margin: 8px 0; font-size: 17px; }
+  .tc small { display: block; color: var(--hint); font-size: 13px; }
+  .big { display: block; width: 100%; border: 0; border-radius: 14px; padding: 18px; margin: 10px 0;
+    font-size: 19px; font-weight: 700; background: var(--btn); color: var(--btn-text); }
+  .big.sec { background: var(--bg2); color: var(--text); font-weight: 600; font-size: 17px; padding: 15px; }
+  .big.stop { background: var(--fail); color: #fff; }
+  .big:disabled { opacity: .45; }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; }
+  .hint { color: var(--hint); font-size: 14px; }
+  .warnbox { border: 2px solid var(--warn); border-radius: 14px; padding: 12px; margin: 10px 0; font-weight: 600; }
+  .badge { display: inline-block; min-width: 54px; text-align: center; padding: 4px 8px; border-radius: 8px;
+    font-size: 13px; font-weight: 800; color: #fff; background: var(--none); }
+  .badge.PASS { background: var(--pass); } .badge.WARN { background: var(--warn); } .badge.FAIL { background: var(--fail); }
+  .badges { display: flex; gap: 4px; flex-shrink: 0; }
+  .live { font: 700 34px/1.2 ui-monospace, Menlo, monospace; text-align: center; margin: 10px 0; }
+  .live.small { font-size: 18px; }
+  .flight { background: var(--warn); color: #000; border-radius: 12px; padding: 8px; text-align: center; font-weight: 800; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 5px 4px; border-bottom: 1px solid rgba(127,127,127,.25); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  .scroll { overflow-x: auto; }
+  .opt { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .opt button { flex: 1; min-width: 56px; border: 2px solid transparent; background: var(--bg2); color: var(--text);
+    border-radius: 12px; padding: 13px 8px; font-size: 16px; font-weight: 600; }
+  .opt button.on { border-color: var(--btn); background: color-mix(in srgb, var(--btn) 25%, var(--bg2)); }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--bg2); padding: 10px; border-radius: 10px; }
+  textarea { width: 100%; height: 160px; background: var(--bg2); color: var(--text); border-radius: 10px; border: 0; padding: 8px; font-size: 12px; }
+  input[type=number] { width: 90px; font-size: 16px; padding: 8px; border-radius: 10px; border: 0; background: var(--bg2); color: var(--text); }
+  .ok { color: var(--pass); font-weight: 700; } .bad { color: var(--fail); font-weight: 700; }
+  .toast { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); background: #000c; color: #fff;
+    padding: 10px 16px; border-radius: 12px; z-index: 9; max-width: 90vw; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<!-- ======================================================================
+     ЯДРО: чистые функции без DOM. Тестируются в node (tests/core.test.js
+     вырезает этот блок из index.html — тестируется ровно тот код, что едет
+     на телефон).
+     ====================================================================== -->
+<script id="core">
+(function (root) {
+  'use strict';
+  var G = 9.80665;
+  var RAD2DEG = 180 / Math.PI;
+  var AXES = ['x', 'y', 'z'];
+
+  function quantile(sorted, q) {
+    if (!sorted.length) return NaN;
+    var pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+
+  function describe(arr) {
+    var n = arr.length;
+    if (!n) return { n: 0, mean: NaN, median: NaN, p95: NaN, min: NaN, max: NaN, std: NaN };
+    var s = arr.slice().sort(function (a, b) { return a - b; });
+    var sum = 0, i;
+    for (i = 0; i < n; i++) sum += arr[i];
+    var mean = sum / n, v = 0;
+    for (i = 0; i < n; i++) v += (arr[i] - mean) * (arr[i] - mean);
+    return { n: n, mean: mean, median: quantile(s, 0.5), p95: quantile(s, 0.95),
+      min: s[0], max: s[n - 1], std: Math.sqrt(v / n) };
+  }
+
+  function mag(s) { return Math.sqrt(s.x * s.x + s.y * s.y + s.z * s.z); }
+
+  /* TC2: статистика интервалов между отметками времени (мс). */
+  function intervalStats(times) {
+    var n = times.length;
+    if (n < 2) return { samples: n, durationMs: 0, hz: 0, meanMs: NaN, medianMs: NaN, p95Ms: NaN, maxMs: NaN, gaps: 0 };
+    var iv = [];
+    for (var i = 1; i < n; i++) iv.push(times[i] - times[i - 1]);
+    var d = describe(iv);
+    var gaps = iv.filter(function (x) { return x > 2 * d.median; }).length;
+    var dur = times[n - 1] - times[0];
+    return { samples: n, durationMs: dur, hz: dur > 0 ? (n - 1) / dur * 1000 : 0,
+      meanMs: d.mean, medianMs: d.median, p95Ms: d.p95, maxMs: d.max, gaps: gaps };
+  }
+
+  function gradeRate(st) {
+    if (!st || !(st.samples > 1)) return 'FAIL';
+    if (st.medianMs <= 25 && st.p95Ms <= 40) return 'PASS';
+    if (st.medianMs <= 50) return 'WARN';
+    return 'FAIL';
+  }
+
+  /* Интегрирование угловой скорости (град/с) по РЕАЛЬНЫМ dt, метод трапеций.
+     samples: [{t (мс), x, y, z}], отсортированы по t.
+     opts.t0/t1 — окно интегрирования; края окна берутся линейной интерполяцией,
+     так что окно может не совпадать с моментами сэмплов.
+     opts.bias — смещение гироскопа (вычитается). opts.maxGapMs — интервал,
+     больше которого считаем «дырой» (всё равно интегрируем, но считаем). */
+  function integrateGyro(samples, opts) {
+    opts = opts || {};
+    var t0 = opts.t0 != null ? opts.t0 : -Infinity;
+    var t1 = opts.t1 != null ? opts.t1 : Infinity;
+    var b = opts.bias || { x: 0, y: 0, z: 0 };
+    var maxGap = opts.maxGapMs != null ? opts.maxGapMs : 250;
+    var out = { x: 0, y: 0, z: 0, path: 0, n: 0, peak: 0, gaps: 0 };
+    var i, k;
+    for (i = 0; i < samples.length; i++) {
+      var s = samples[i];
+      if (s.t >= t0 && s.t <= t1) {
+        out.n++;
+        var m = Math.sqrt(Math.pow(s.x - b.x, 2) + Math.pow(s.y - b.y, 2) + Math.pow(s.z - b.z, 2));
+        if (m > out.peak) out.peak = m;
+      }
+    }
+    for (i = 1; i < samples.length; i++) {
+      var a = samples[i - 1], c = samples[i];
+      var lo = Math.max(a.t, t0), hi = Math.min(c.t, t1);
+      if (!(hi > lo)) continue;
+      var span = c.t - a.t;
+      if (span > maxGap) out.gaps++;
+      var fa = (lo - a.t) / span, fb = (hi - a.t) / span, dt = (hi - lo) / 1000;
+      var va = {}, vb = {};
+      for (k = 0; k < 3; k++) {
+        var ax = AXES[k];
+        va[ax] = a[ax] + (c[ax] - a[ax]) * fa - b[ax];
+        vb[ax] = a[ax] + (c[ax] - a[ax]) * fb - b[ax];
+        out[ax] += (va[ax] + vb[ax]) / 2 * dt;
+      }
+      out.path += (mag(va) + mag(vb)) / 2 * dt;
+    }
+    return out;
+  }
+
+  /* Детектор полёта по модулю ускорения.
+     gravity 'with'    — акселерометр видит гравитацию: в свободном падении |a| -> 0,
+                         полёт = |a| < threshold (≈3 м/с²).
+     gravity 'without' — линейное ускорение (гравитация вычтена): в полёте |a| ≈ g,
+                         полёт = | |a| - g | < tolerance.
+     debounce — сколько подряд сэмплов нужно, чтобы сменить состояние
+                (один шумный сэмпл не начинает и не обрывает полёт).
+     Граница полёта — середина между последним «земным» и первым «полётным» сэмплом. */
+  function detectFlights(acc, opts) {
+    opts = opts || {};
+    var mode = opts.gravity || 'with';
+    var thr = opts.threshold != null ? opts.threshold : 3;
+    var tol = opts.tolerance != null ? opts.tolerance : 3;
+    var deb = opts.debounce != null ? opts.debounce : 2;
+    var minDur = opts.minDurationMs != null ? opts.minDurationMs : 100;
+    var maxDur = opts.maxDurationMs != null ? opts.maxDurationMs : 3000;
+    function inAir(m) { return mode === 'with' ? m < thr : Math.abs(m - G) < tol; }
+    function edge(i) { return i === 0 ? acc[0].t : (acc[i - 1].t + acc[i].t) / 2; }
+    var flights = [], air = false, run = 0, cand = -1, cur = null;
+    for (var i = 0; i < acc.length; i++) {
+      var m = mag(acc[i]), f = inAir(m);
+      if (!air) {
+        if (f) {
+          if (run === 0) cand = i;
+          if (++run >= deb) {
+            air = true; run = 0;
+            cur = { t0: edge(cand), startIdx: cand, minMag: Infinity, sumMag: 0, nAcc: 0 };
+            for (var j = cand; j <= i; j++) { var mj = mag(acc[j]); cur.minMag = Math.min(cur.minMag, mj); cur.sumMag += mj; cur.nAcc++; }
+          }
+        } else run = 0;
+      } else {
+        if (!f) {
+          if (run === 0) cand = i;
+          if (++run >= deb) {
+            air = false; run = 0;
+            // сэмплы-кандидаты на «приземление» в полёт не входят
+            cur.t1 = edge(cand); cur.endIdx = cand - 1;
+            cur.durationMs = cur.t1 - cur.t0;
+            cur.meanMag = cur.sumMag / cur.nAcc;
+            if (cur.durationMs >= minDur && cur.durationMs <= maxDur) flights.push(cur);
+            cur = null;
+          }
+        } else {
+          run = 0;
+        }
+        if (cur && f) { cur.minMag = Math.min(cur.minMag, m); cur.sumMag += m; cur.nAcc++; }
+      }
+    }
+    if (air && cur) { cur.open = true; cur.t1 = null; flights.push(cur); }
+    return flights;
+  }
+
+  /* Детектор насыщения: если несколько сэмплов ПОДРЯД сидят на одном и том же
+     максимальном значении — датчик обрезает сигнал. Смотрим отдельно на
+     положительный и отрицательный пик. minLevel отсекает покой. */
+  function detectSaturation(values, opts) {
+    opts = opts || {};
+    var minRun = opts.minRun != null ? opts.minRun : 3;
+    var absTol = opts.absTol != null ? opts.absTol : 0.5;
+    var relTol = opts.relTol != null ? opts.relTol : 0.002;
+    var minLevel = opts.minLevel != null ? opts.minLevel : 300;
+    var res = { saturated: false, ceiling: null, longestRun: 0, peak: 0 };
+    for (var i = 0; i < values.length; i++) res.peak = Math.max(res.peak, Math.abs(values[i]));
+    [1, -1].forEach(function (sign) {
+      var m = -Infinity, i;
+      for (i = 0; i < values.length; i++) m = Math.max(m, sign * values[i]);
+      if (!(m >= minLevel)) return;
+      var lim = m - Math.max(absTol, m * relTol), run = 0, best = 0;
+      for (i = 0; i < values.length; i++) {
+        if (sign * values[i] >= lim) { run++; best = Math.max(best, run); } else run = 0;
+      }
+      res.longestRun = Math.max(res.longestRun, best);
+      if (best >= minRun) {
+        res.saturated = true;
+        res.ceiling = Math.max(res.ceiling || 0, m);
+      }
+    });
+    return res;
+  }
+
+  /* TC3: что показывает акселерометр в покое. */
+  function classifyGravity(meanMag) {
+    if (meanMag >= 8.3 && meanMag <= 11.3) return { mode: 'with', units: 'm/s2', scale: 1 };
+    if (meanMag >= 0.7 && meanMag <= 1.3) return { mode: 'with', units: 'g', scale: G };
+    if (meanMag < 0.6) return { mode: 'without', units: 'm/s2', scale: 1 };
+    return { mode: 'unknown', units: '?', scale: 1 };
+  }
+
+  /* TC4: если вместо 360° получилось ≈360·57.3 или ≈360/57.3 — перепутаны рад/с и град/с.
+     Возвращает множитель-поправку (1 — поправка не нужна). */
+  function gyroScaleHint(measuredDeg, expectedDeg) {
+    var r = Math.abs(measuredDeg) / (expectedDeg || 360);
+    if (r > 45 && r < 70) return 1 / RAD2DEG;
+    if (r > 1 / 70 && r < 1 / 45) return RAD2DEG;
+    return 1;
+  }
+
+  function dominantAxis(ang) {
+    var best = 'x';
+    AXES.forEach(function (a) { if (Math.abs(ang[a]) > Math.abs(ang[best])) best = a; });
+    return best;
+  }
+
+  function gradeTurn(ang, axis) {
+    var err = Math.abs(Math.abs(ang[axis]) - 360);
+    var dom = dominantAxis(ang);
+    if (err <= 15 && dom === axis) return 'PASS';
+    if (err <= 45 && dom === axis) return 'WARN';
+    return 'FAIL';
+  }
+
+  /* Распознавание броска: ось — по наибольшему накопленному углу,
+     обороты — округление до 0.5. */
+  function recognizeThrow(ang) {
+    var axis = dominantAxis(ang);
+    return { axis: axis, angle: Math.abs(ang[axis]), revs: Math.round(Math.abs(ang[axis]) / 180) / 2 };
+  }
+
+  /* Критерий TC6: в полёте ≥ 15 сэмплов гироскопа, ось совпала,
+     ошибка ≤ 45° на оборот (для 0.5 оборота допускаем те же 45°). */
+  function evaluateThrow(ang, declared, nSamples) {
+    var rec = recognizeThrow(ang);
+    var target = declared.revs * 360;
+    var err = Math.abs(Math.abs(ang[declared.axis]) - target);
+    var tol = 45 * Math.max(1, declared.revs);
+    var axisOk = rec.axis === declared.axis || declared.revs === 0;
+    return { recognized: rec, errDeg: err, tolDeg: tol, axisOk: axisOk,
+      enoughSamples: nSamples >= 15,
+      pass: nSamples >= 15 && axisOk && err <= tol };
+  }
+
+  function heightFromFlight(ms) { var t = ms / 1000; return G * t * t / 8; }
+
+  function seriesStats(throws) {
+    var last = throws.slice(-10), n = last.length;
+    var passes = last.filter(function (t) { return t.pass; }).length;
+    var avg = function (f) { return n ? last.reduce(function (s, t) { return s + f(t); }, 0) / n : NaN; };
+    var status = n < 10 ? (n ? 'INCOMPLETE' : null) : passes >= 8 ? 'PASS' : passes >= 5 ? 'WARN' : 'FAIL';
+    return { n: n, passes: passes, meanSamples: avg(function (t) { return t.nGyro; }),
+      meanErr: avg(function (t) { return t.errDeg; }), meanFlightMs: avg(function (t) { return t.flightMs; }), status: status };
+  }
+
+  var RANK = { PASS: 2, WARN: 1, FAIL: 0 };
+
+  /* TC7: однозначная рекомендация. Порядок важности:
+     реальные броски (TC6) > частота (TC2) > калибровка (TC4). */
+  function recommend(a, b) {
+    var why = [], missing = [];
+    var has = function (s) { return s && s.available; };
+    if (!has(a) && !has(b)) return { choice: null, reasons: ['Нет данных ни по одному источнику — прогоните TC1–TC2.'], missing: [] };
+    if (has(a) && !has(b)) return { choice: 'A', reasons: ['Источник B не дал данных гироскопа и акселерометра.'], missing: [] };
+    if (!has(a) && has(b)) return { choice: 'B', reasons: ['Источник A не дал данных гироскопа и акселерометра.'], missing: [] };
+    ['A', 'B'].forEach(function (k) {
+      var s = k === 'A' ? a : b;
+      if (!s.tc2) missing.push('TC2/' + k);
+      if (!s.tc4 || !s.tc4.n) missing.push('TC4/' + k);
+      if (!s.tc6 || !s.tc6.n) missing.push('TC6/' + k);
+    });
+    function pick(winner, text) { why.push(text); return { choice: winner, reasons: why, missing: missing }; }
+    if (a.tc6 && b.tc6 && a.tc6.n && b.tc6.n) {
+      var ra = a.tc6.passes / a.tc6.n, rb = b.tc6.passes / b.tc6.n;
+      if (Math.abs(ra - rb) >= 0.2)
+        return pick(ra > rb ? 'A' : 'B', 'TC6: доля успешных бросков ' + Math.round(ra * 100) + '% (A) против ' + Math.round(rb * 100) + '% (B).');
+      var sa = a.tc6.meanSamples, sb = b.tc6.meanSamples;
+      if (sa > 0 && sb > 0 && Math.max(sa, sb) / Math.min(sa, sb) >= 1.3)
+        return pick(sa > sb ? 'A' : 'B', 'TC6: сэмплов в полёте в среднем ' + sa.toFixed(1) + ' (A) против ' + sb.toFixed(1) + ' (B).');
+      why.push('TC6: источники сопоставимы.');
+    }
+    if (a.tc2 && b.tc2) {
+      var qa = RANK[a.tc2.status], qb = RANK[b.tc2.status];
+      if (qa !== qb) return pick(qa > qb ? 'A' : 'B', 'TC2: статус частоты ' + a.tc2.status + ' (A) против ' + b.tc2.status + ' (B).');
+      var pa = a.tc2.p95Ms, pb = b.tc2.p95Ms;
+      if (Math.max(pa, pb) / Math.min(pa, pb) >= 1.2)
+        return pick(pa < pb ? 'A' : 'B', 'TC2: p95 интервала ' + pa.toFixed(1) + ' мс (A) против ' + pb.toFixed(1) + ' мс (B).');
+      why.push('TC2: частоты сопоставимы.');
+    }
+    if (a.tc4 && b.tc4 && a.tc4.n && b.tc4.n && Math.abs(a.tc4.meanErr - b.tc4.meanErr) >= 5)
+      return pick(a.tc4.meanErr < b.tc4.meanErr ? 'A' : 'B', 'TC4: средняя ошибка поворота ' + a.tc4.meanErr.toFixed(1) + '° (A) против ' + b.tc4.meanErr.toFixed(1) + '° (B).');
+    return pick('B', 'Метрики равны в пределах шума; при равенстве выбираем B: стандартный веб-API, не зависит от версии Telegram и работает вне его.');
+  }
+
+  function toCSV(header, rows) {
+    var esc = function (v) {
+      if (v == null) return '';
+      var s = typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(4)) : String(v);
+      return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    return [header.join(',')].concat(rows.map(function (r) { return r.map(esc).join(','); })).join('\n');
+  }
+
+  var Core = { G: G, RAD2DEG: RAD2DEG, AXES: AXES, quantile: quantile, describe: describe, mag: mag,
+    intervalStats: intervalStats, gradeRate: gradeRate, integrateGyro: integrateGyro,
+    detectFlights: detectFlights, detectSaturation: detectSaturation, classifyGravity: classifyGravity,
+    gyroScaleHint: gyroScaleHint, dominantAxis: dominantAxis, gradeTurn: gradeTurn,
+    recognizeThrow: recognizeThrow, evaluateThrow: evaluateThrow, heightFromFlight: heightFromFlight,
+    seriesStats: seriesStats, recommend: recommend, toCSV: toCSV, RANK: RANK };
+  if (typeof module !== 'undefined' && module.exports) module.exports = Core;
+  root.Core = Core;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<!-- ======================================================================
+     ПРИЛОЖЕНИЕ: датчики, экраны тест-кейсов, отчёт.
+     ====================================================================== -->
+<script>
+(function () {
+  'use strict';
+  var C = window.Core;
+  var tg = (window.Telegram && window.Telegram.WebApp) || null;
+  var AX = C.AXES;
+  var STORE_KEY = 'tg-sensor-lab-v1';
+
+  // ---------- состояние ----------
+  var S = loadState() || {};
+  S.src = S.src || 'A';
+  S.calib = S.calib || { A: { gyro: 1, acc: 1 }, B: { gyro: 1, acc: 1 } };
+  S.r = S.r || {};
+  ['tc2', 'tc3', 'tc5'].forEach(function (k) { S.r[k] = S.r[k] || {}; });
+  ['tc4', 'tc6'].forEach(function (k) { S.r[k] = S.r[k] || { A: [], B: [] }; });
+  S.tc4opt = S.tc4opt || { axis: 'z', mode: 'slow' };
+  S.tc6opt = S.tc6opt || { axis: 'x', revs: 1, gravity: 'auto', threshold: 3 };
+  var RAW = { A: [], B: [] };   // сырые сэмплы бросков серии (в память, не в localStorage)
+  var lastThrowRaw = null;
+
+  function loadState() { try { return JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { return null; } }
+  function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) {} }
+
+  // ---------- Telegram: инициализация ----------
+  var env = { fullscreenError: null, orientationLocked: false, swipesDisabled: false };
+  function tgAtLeast(v) { return !!(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v)); }
+  function initTelegram() {
+    if (!tg) return;
+    try { tg.ready(); tg.expand(); } catch (e) {}
+    try { tg.setHeaderColor('bg_color'); tg.setBackgroundColor('bg_color'); } catch (e) {}
+    if (tgAtLeast('7.7')) { try { tg.disableVerticalSwipes(); env.swipesDisabled = true; } catch (e) {} }
+    if (tgAtLeast('8.0')) {
+      try { tg.lockOrientation(); env.orientationLocked = true; } catch (e) {}
+      tg.onEvent('fullscreenFailed', function (e) { env.fullscreenError = e && e.error; });
+      if (tg.platform === 'android' || tg.platform === 'ios') {
+        try { tg.requestFullscreen(); } catch (e) { env.fullscreenError = String(e.message || e); }
+      }
+    }
+    tg.BackButton.onClick(function () { go('home'); });
+  }
+  function haptic(type) { try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred(type || 'success'); } catch (e) {} }
+
+  // ---------- экран не гаснет ----------
+  var Wake = { lock: null, want: false, err: null,
+    on: function () {
+      this.want = true;
+      if (!('wakeLock' in navigator)) { this.err = 'Screen Wake Lock API недоступен'; return Promise.resolve(false); }
+      if (this.lock) return Promise.resolve(true);
+      var self = this;
+      return navigator.wakeLock.request('screen').then(function (l) {
+        self.lock = l; self.err = null;
+        l.addEventListener('release', function () { self.lock = null; });
+        return true;
+      }).catch(function (e) { self.err = e.name + ': ' + e.message; return false; });
+    } };
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && Wake.want) Wake.on();
+  });
+
+  // ---------- датчики: единый формат сэмпла ----------
+  // {t: performance.now() мс, k: 'g'|'a', x, y, z}; g — град/с, a — м/с²; оси устройства:
+  // x — вправо, y — вверх по экрану, z — из экрана к пользователю.
+  var Sensors = (function () {
+    var listeners = [], active = null, tgBound = false, lastErr = { g: null, a: null };
+    var motionInfo = { events: 0, gyro: false, acc: false, interval: null };
+    // Базовые множители. A: по документации гироскоп Telegram — рад/с, акселерометр — м/с².
+    // Это ПРЕДПОЛОЖЕНИЕ, его проверяют TC3 (|a| в покое) и TC4 (360°); поправка — S.calib.
+    function gyroF(src) { return (src === 'A' ? C.RAD2DEG : 1) * S.calib[src].gyro; }
+    function accF(src) { return S.calib[src].acc; }
+    function emit(s) { for (var i = 0; i < listeners.length; i++) listeners[i](s); }
+
+    function bindTg() {
+      if (tgBound || !tg) return; tgBound = true;
+      tg.onEvent('gyroscopeChanged', function () {
+        if (active !== 'A') return;
+        var g = tg.Gyroscope, f = gyroF('A');
+        if (g.x == null) return;
+        emit({ t: performance.now(), k: 'g', x: g.x * f, y: g.y * f, z: g.z * f });
+      });
+      tg.onEvent('accelerometerChanged', function () {
+        if (active !== 'A') return;
+        var a = tg.Accelerometer, f = accF('A');
+        if (a.x == null) return;
+        emit({ t: performance.now(), k: 'a', x: a.x * f, y: a.y * f, z: a.z * f });
+      });
+      tg.onEvent('gyroscopeFailed', function (e) { lastErr.g = (e && e.error) || 'UNKNOWN'; });
+      tg.onEvent('accelerometerFailed', function (e) { lastErr.a = (e && e.error) || 'UNKNOWN'; });
+    }
+
+    function startTg(sensor, key) {
+      return new Promise(function (resolve) {
+        if (!tg) return resolve({ ok: false, err: 'telegram-web-app.js не загрузился' });
+        if (!tgAtLeast('8.0')) return resolve({ ok: false, err: 'WebApp ' + tg.version + ' < 8.0 (или страница открыта вне Telegram)' });
+        if (sensor.isStarted) return resolve({ ok: true, err: null });
+        lastErr[key] = null;
+        var done = false;
+        var timer = setTimeout(function () { if (!done) { done = true; resolve({ ok: false, err: 'нет ответа за 4 с' }); } }, 4000);
+        try {
+          sensor.start({ refresh_rate: 20 }, function (ok) {
+            if (done) return; done = true; clearTimeout(timer);
+            // событие *Failed с текстом ошибки приходит ПОСЛЕ колбэка — ждём один тик
+            setTimeout(function () { resolve({ ok: !!ok, err: ok ? null : (lastErr[key] || 'start() вернул false') }); }, 0);
+          });
+        } catch (e) { done = true; clearTimeout(timer); resolve({ ok: false, err: String(e.message || e) }); }
+      });
+    }
+
+    function onMotion(e) {
+      if (active !== 'B') return;
+      var t = performance.now(), r = e.rotationRate, a = e.accelerationIncludingGravity;
+      motionInfo.events++; motionInfo.interval = e.interval;
+      if (r && r.alpha != null && r.beta != null && r.gamma != null) {
+        motionInfo.gyro = true;
+        var f = gyroF('B');
+        // W3C: alpha — вокруг z, beta — вокруг x, gamma — вокруг y; град/с
+        emit({ t: t, k: 'g', x: r.beta * f, y: r.gamma * f, z: r.alpha * f });
+      }
+      if (a && a.x != null) {
+        motionInfo.acc = true;
+        var fa = accF('B');
+        emit({ t: t, k: 'a', x: a.x * fa, y: a.y * fa, z: a.z * fa });
+      }
+    }
+
+    // ВАЖНО для iOS: вызывать из обработчика нажатия, первым await.
+    function requestMotionPermission() {
+      if (typeof DeviceMotionEvent === 'undefined') return Promise.resolve({ ok: false, err: 'DeviceMotionEvent не поддерживается' });
+      if (typeof DeviceMotionEvent.requestPermission !== 'function') return Promise.resolve({ ok: true, note: 'разрешение не требуется' });
+      return DeviceMotionEvent.requestPermission().then(function (r) {
+        return r === 'granted' ? { ok: true, note: 'разрешено' } : { ok: false, err: 'разрешение: ' + r };
+      }).catch(function (e) { return { ok: false, err: 'requestPermission: ' + (e.message || e) }; });
+    }
+
+    function startB(perm) {
+      return (perm ? Promise.resolve(perm) : requestMotionPermission()).then(function (p) {
+        if (!p.ok) return { gyro: { ok: false, err: p.err }, acc: { ok: false, err: p.err }, permission: p };
+        motionInfo = { events: 0, gyro: false, acc: false, interval: null };
+        window.addEventListener('devicemotion', onMotion);
+        return new Promise(function (resolve) {
+          var t0 = performance.now();
+          (function wait() {
+            if ((motionInfo.gyro && motionInfo.acc) || performance.now() - t0 > 2000) {
+              var noEv = motionInfo.events === 0 ? 'нет событий devicemotion за 2 с' : null;
+              resolve({
+                gyro: { ok: motionInfo.gyro, err: motionInfo.gyro ? null : (noEv || 'rotationRate = null (нет гироскопа?)') },
+                acc: { ok: motionInfo.acc, err: motionInfo.acc ? null : (noEv || 'accelerationIncludingGravity = null') },
+                permission: p, interval: motionInfo.interval });
+            } else setTimeout(wait, 50);
+          })();
+        });
+      });
+    }
+
+    function start(src, perm) {
+      stop();
+      active = src;
+      if (src === 'A') {
+        bindTg();
+        return Promise.all([startTg(tg && tg.Gyroscope, 'g'), startTg(tg && tg.Accelerometer, 'a')])
+          .then(function (r) { return { gyro: r[0], acc: r[1] }; });
+      }
+      return startB(perm);
+    }
+    function stop() {
+      if (active === 'A' && tg && tgAtLeast('8.0')) {
+        try { if (tg.Gyroscope.isStarted) tg.Gyroscope.stop(); } catch (e) {}
+        try { if (tg.Accelerometer.isStarted) tg.Accelerometer.stop(); } catch (e) {}
+      }
+      window.removeEventListener('devicemotion', onMotion);
+      active = null;
+    }
+    return { start: start, stop: stop, requestMotionPermission: requestMotionPermission,
+      on: function (f) { listeners.push(f); }, off: function (f) { listeners = listeners.filter(function (x) { return x !== f; }); },
+      gyroF: gyroF, accF: accF };
+  })();
+
+  // запись потока в буферы
+  function recorder(onSample) {
+    var buf = { g: [], a: [] };
+    var fn = function (s) { buf[s.k].push(s); if (onSample) onSample(s, buf); };
+    Sensors.on(fn);
+    return { buf: buf, stop: function () { Sensors.off(fn); } };
+  }
+
+  // ---------- выполнение теста ----------
+  var running = null; // {cancelled, cleanup[]}
+  function newRun() {
+    cancelRun();
+    running = { cancelled: false, cleanup: [] };
+    Wake.on();
+    return running;
+  }
+  function cancelRun() {
+    if (!running) return;
+    running.cancelled = true;
+    running.cleanup.forEach(function (f) { try { f(); } catch (e) {} });
+    running = null;
+    Sensors.stop();
+  }
+  function sleep(ms, run) {
+    return new Promise(function (res, rej) {
+      setTimeout(function () { (run && run.cancelled) ? rej(new Error('cancelled')) : res(); }, ms);
+    });
+  }
+  function countdown(el, sec, text, run) {
+    var p = Promise.resolve();
+    for (var i = sec; i > 0; i--) (function (n) {
+      p = p.then(function () { el.innerHTML = '<div class="live">' + n + '</div><div class="hint" style="text-align:center">' + text + '</div>'; return sleep(1000, run); });
+    })(i);
+    return p;
+  }
+
+  // ---------- утилиты UI ----------
+  function $(sel) { return document.querySelector(sel); }
+  function f1(v) { return v == null || isNaN(v) ? '—' : (+v).toFixed(1); }
+  function f0(v) { return v == null || isNaN(v) ? '—' : Math.round(v).toString(); }
+  function f2(v) { return v == null || isNaN(v) ? '—' : (+v).toFixed(2); }
+  function badge(st, label) { return '<span class="badge ' + (st || '') + '">' + (label || (st === 'INCOMPLETE' ? '…' : (st || '—'))) + '</span>'; }
+  function seriesBadge(ss) { return badge(ss.status, ss.status === 'INCOMPLETE' ? ss.n + '/10' : null); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function toast(msg) {
+    var d = document.createElement('div'); d.className = 'toast'; d.textContent = msg;
+    document.body.appendChild(d); setTimeout(function () { d.remove(); }, 2500);
+  }
+  function srcName(s) { return s === 'A' ? 'A · Telegram API' : 'B · devicemotion'; }
+  function opts(name, list, cur) {
+    return '<div class="opt" data-opt="' + name + '">' + list.map(function (o) {
+      return '<button data-v="' + o[0] + '" class="' + (String(o[0]) === String(cur) ? 'on' : '') + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function bindOpts(root, cb) {
+    root.querySelectorAll('[data-opt]').forEach(function (g) {
+      g.addEventListener('click', function (e) {
+        var b = e.target.closest('button'); if (!b) return;
+        g.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        cb(g.getAttribute('data-opt'), b.getAttribute('data-v'));
+      });
+    });
+  }
+
+  // ---------- навигация ----------
+  var curScreen = 'home';
+  var TCS = [
+    ['tc1', 'TC1. Доступность', 'какие датчики стартуют'],
+    ['tc2', 'TC2. Частота опроса', '10 с на столе'],
+    ['tc3', 'TC3. Покой и гравитация', '5 с экраном вверх'],
+    ['tc4', 'TC4. Поворот на 360°', 'проверка угла, единиц и осей'],
+    ['tc5', 'TC5. Потолок скорости', '5 с крутить в руке'],
+    ['tc6', 'TC6. Подброс', 'серия из 10 бросков'],
+    ['tc7', 'TC7. Сравнение A и B', 'сводка и рекомендация']
+  ];
+  function go(s) {
+    cancelRun();
+    curScreen = s;
+    if (tg && tg.BackButton) { s === 'home' ? tg.BackButton.hide() : tg.BackButton.show(); }
+    render();
+    window.scrollTo(0, 0);
+  }
+  function header() {
+    return '<div class="bar"><h1>' + (curScreen === 'home' ? 'Стенд датчиков' : '<span id="back" style="cursor:pointer">‹</span> ' + esc(TCS.filter(function (t) { return t[0] === curScreen; })[0][1])) + '</h1>' +
+      (curScreen === 'tc1' || curScreen === 'tc7' ? '' :
+        '<div class="seg" id="srcSeg"><button data-s="A" class="' + (S.src === 'A' ? 'on' : '') + '">A</button><button data-s="B" class="' + (S.src === 'B' ? 'on' : '') + '">B</button></div>') +
+      '</div>';
+  }
+  function render() {
+    var app = $('#app');
+    app.innerHTML = header() + '<div id="body"></div>';
+    var back = $('#back'); if (back) back.onclick = function () { go('home'); };
+    var seg = $('#srcSeg');
+    if (seg) seg.onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      S.src = b.getAttribute('data-s'); save(); go(curScreen);
+    };
+    SCREENS[curScreen]($('#body'));
+  }
+
+  function tcStatus(id, src) {
+    var r = S.r;
+    if (id === 'tc1') return r.tc1 && r.tc1.status;
+    if (id === 'tc2') return r.tc2[src] && r.tc2[src].status;
+    if (id === 'tc3') return r.tc3[src] && r.tc3[src].status;
+    if (id === 'tc4') { var a = r.tc4[src]; return a.length ? a[a.length - 1].status : null; }
+    if (id === 'tc5') return r.tc5[src] && r.tc5[src].status;
+    if (id === 'tc6') return C.seriesStats(r.tc6[src]).status;
+    return null;
+  }
+
+  var SCREENS = {};
+
+  // ================= ГЛАВНАЯ =================
+  SCREENS.home = function (el) {
+    var html = '<div class="hint">Активный источник: <b>' + srcName(S.src) + '</b>. Переключатель A/B — вверху. ' +
+      'Значки справа: статус для A и для B.</div>';
+    TCS.forEach(function (t) {
+      var right = t[0] === 'tc1' ? badge(tcStatus('tc1')) :
+        t[0] === 'tc7' ? '<span class="badge ' + (S.r.tc7 ? 'PASS' : '') + '">' + (S.r.tc7 && S.r.tc7.choice ? '→ ' + S.r.tc7.choice : '—') + '</span>' :
+        badge(tcStatus(t[0], 'A')) + badge(tcStatus(t[0], 'B'));
+      html += '<button class="tc" data-go="' + t[0] + '"><span>' + t[1] + '<small>' + t[2] + '</small></span><span class="badges">' + right + '</span></button>';
+    });
+    html += '<h3>Отчёт</h3>' +
+      '<button class="big" id="copyReport">Скопировать отчёт (JSON)</button>' +
+      '<button class="big sec" id="saveCsv">Скачать сырые данные серии (CSV)</button>' +
+      '<button class="big sec" id="copyCsv">Скопировать CSV в буфер</button>' +
+      '<div id="reportOut"></div>' +
+      '<button class="big sec" id="resetAll" style="margin-top:24px">Сбросить все результаты</button>' +
+      '<p class="hint">Калибровка единиц: A гироскоп ×' + f2(S.calib.A.gyro) + ', A акселерометр ×' + f2(S.calib.A.acc) +
+      '; B гироскоп ×' + f2(S.calib.B.gyro) + ', B акселерометр ×' + f2(S.calib.B.acc) + ' (поверх базовых: A рад/с→град/с).</p>';
+    el.innerHTML = html;
+    el.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-go')); }; });
+    $('#copyReport').onclick = function () { buildReport().then(function (r) { copyText(JSON.stringify(r, null, 2), 'Отчёт'); }); };
+    $('#saveCsv').onclick = function () { saveFile('throws_' + Date.now() + '.csv', buildCSV(), 'text/csv'); };
+    $('#copyCsv').onclick = function () { copyText(buildCSV(), 'CSV'); };
+    $('#resetAll').onclick = function () {
+      var doReset = function (ok) { if (!ok) return; var src = S.src; S = { src: src }; localStorage.removeItem(STORE_KEY); location.reload(); };
+      if (tg && tgAtLeast('6.2')) tg.showConfirm('Сбросить все результаты и калибровку?', doReset); else doReset(confirm('Сбросить все результаты?'));
+    };
+  };
+
+  // ================= TC1 =================
+  SCREENS.tc1 = function (el) {
+    el.innerHTML = '<div class="card">Проверяем, какие датчики вообще стартуют в обоих источниках. ' +
+      'На iOS для источника B появится запрос доступа к движению — разрешите.</div>' +
+      '<button class="big" id="start">Старт</button><div id="out"></div>';
+    if (S.r.tc1) $('#out').innerHTML = tc1Html(S.r.tc1);
+    $('#start').onclick = function () {
+      // ПЕРВЫЙ await — запрос разрешения (требование iOS: только из жеста пользователя)
+      var permP = Sensors.requestMotionPermission();
+      var run = newRun(); var btn = this; btn.disabled = true;
+      $('#out').innerHTML = '<div class="live small">Проверяю…</div>';
+      var res = { time: new Date().toISOString(), platform: tg ? tg.platform : 'нет Telegram', version: tg ? tg.version : null,
+        atLeast80: tgAtLeast('8.0'), userAgent: navigator.userAgent, env: env, wakeLock: null };
+      permP.then(function (perm) {
+        return probe('A').then(function (a) { res.A = a; return probe('B', perm); }).then(function (b) { res.B = b; });
+      }).then(function () {
+        res.wakeLock = Wake.lock ? 'активен' : (Wake.err || 'нет');
+        res.fullscreen = tg ? !!tg.isFullscreen : false;
+        res.orientationLocked = tg ? !!tg.isOrientationLocked : false;
+        var okSrc = ['A', 'B'].filter(function (k) { return res[k].gyro.ok && res[k].acc.ok && res[k].gyro.n > 0 && res[k].acc.n > 0; });
+        res.okSources = okSrc;
+        res.status = okSrc.length ? 'PASS' : 'FAIL';
+        S.r.tc1 = res; save();
+        $('#out').innerHTML = tc1Html(res); haptic(res.status === 'PASS' ? 'success' : 'error');
+      }).catch(function () {}).then(function () { btn.disabled = false; Sensors.stop(); });
+
+      function probe(src, perm) {
+        var rec = recorder();
+        return Sensors.start(src, perm).then(function (st) {
+          return sleep(1500, run).then(function () {
+            rec.stop(); Sensors.stop();
+            st.gyro.n = rec.buf.g.length; st.acc.n = rec.buf.a.length;
+            if (st.gyro.ok && !st.gyro.n) st.gyro.err = (st.gyro.err || '') + ' стартовал, но 0 сэмплов за 1.5 с';
+            if (st.acc.ok && !st.acc.n) st.acc.err = (st.acc.err || '') + ' стартовал, но 0 сэмплов за 1.5 с';
+            return st;
+          });
+        });
+      }
+    };
+  };
+  function tc1Html(r) {
+    function cell(x) { return x ? (x.ok && x.n ? '<span class="ok">да</span>' : '<span class="bad">нет</span>') + ' (' + (x.n || 0) + ' сэмпл.)' : '—'; }
+    function err(x) { return x && x.err ? esc(x.err) : ''; }
+    return '<div class="card"><div class="bar"><b>Итог</b>' + badge(r.status) + '</div>' +
+      '<table><tr><td>Платформа</td><td>' + esc(r.platform) + '</td></tr>' +
+      '<tr><td>WebApp.version (Bot API)</td><td>' + esc(r.version) + '</td></tr>' +
+      '<tr><td>isVersionAtLeast(\'8.0\')</td><td>' + r.atLeast80 + '</td></tr>' +
+      '<tr><td>Версия приложения Telegram</td><td>' + esc(parseTgApp(r.userAgent).app || 'не раскрывается') + '</td></tr>' +
+      '<tr><td>Полноэкранный режим</td><td>' + r.fullscreen + (r.env && r.env.fullscreenError ? ' (' + esc(r.env.fullscreenError) + ')' : '') + '</td></tr>' +
+      '<tr><td>Ориентация заблокирована</td><td>' + r.orientationLocked + '</td></tr>' +
+      '<tr><td>Wake Lock (экран не гаснет)</td><td style="white-space:normal">' + esc(r.wakeLock) + '</td></tr></table></div>' +
+      '<div class="card"><table><tr><th>Источник</th><th>Гироскоп</th><th>Акселерометр</th></tr>' +
+      '<tr><td>A · Telegram</td><td>' + cell(r.A && r.A.gyro) + '</td><td>' + cell(r.A && r.A.acc) + '</td></tr>' +
+      '<tr><td>B · devicemotion</td><td>' + cell(r.B && r.B.gyro) + '</td><td>' + cell(r.B && r.B.acc) + '</td></tr></table>' +
+      '<p class="hint" style="white-space:normal">Ошибки A: гироскоп — ' + (err(r.A && r.A.gyro) || 'нет') + '; акселерометр — ' + (err(r.A && r.A.acc) || 'нет') +
+      '<br>Ошибки B: гироскоп — ' + (err(r.B && r.B.gyro) || 'нет') + '; акселерометр — ' + (err(r.B && r.B.acc) || 'нет') +
+      (r.B && r.B.permission ? '<br>Разрешение iOS: ' + esc(r.B.permission.note || r.B.permission.err) : '') +
+      (r.B && r.B.interval != null ? '<br>event.interval у devicemotion: ' + r.B.interval + ' мс (заявленный браузером)' : '') + '</p></div>' +
+      '<p class="hint">PASS — гироскоп и акселерометр дают данные хотя бы в одном источнике (' + (r.okSources || []).join(', ') + ').</p>';
+  }
+
+  // ================= TC2 =================
+  SCREENS.tc2 = function (el) {
+    el.innerHTML = '<div class="card">Положите телефон на стол и не трогайте <b>10 секунд</b>. ' +
+      'Считаем реальные интервалы между сэмплами по <code>performance.now()</code>. Источник: <b>' + srcName(S.src) + '</b>.</div>' +
+      '<button class="big" id="start">Старт</button><div id="live"></div><div id="out"></div>';
+    if (S.r.tc2[S.src]) $('#out').innerHTML = tc2Html(S.r.tc2[S.src]);
+    $('#start').onclick = function () {
+      var src = S.src, perm = src === 'B' ? Sensors.requestMotionPermission() : null;
+      var run = newRun(), btn = this; btn.disabled = true;
+      var live = $('#live');
+      countdown(live, 3, 'Положите телефон на стол', run).then(function () {
+        return Promise.resolve(perm).then(function (p) { return Sensors.start(src, p); });
+      }).then(function (st) {
+        if (!st.gyro.ok && !st.acc.ok) throw new Error('Датчики не стартовали: ' + (st.gyro.err || st.acc.err));
+        return sleep(300, run).then(function () {   // отбрасываем переходный процесс старта
+          var rec = recorder(); run.cleanup.push(rec.stop);
+          var t0 = performance.now();
+          var tick = setInterval(function () {
+            live.innerHTML = '<div class="live">' + f1((performance.now() - t0) / 1000) + ' / 10 с</div><div class="hint" style="text-align:center">гироскоп: ' + rec.buf.g.length + ', акселерометр: ' + rec.buf.a.length + '</div>';
+          }, 200);
+          run.cleanup.push(function () { clearInterval(tick); });
+          return sleep(10000, run).then(function () { clearInterval(tick); rec.stop(); return rec.buf; });
+        });
+      }).then(function (buf) {
+        Sensors.stop();
+        var g = C.intervalStats(buf.g.map(function (s) { return s.t; }));
+        var a = C.intervalStats(buf.a.map(function (s) { return s.t; }));
+        g.status = C.gradeRate(g); a.status = C.gradeRate(a);
+        var worst = C.RANK[g.status] <= C.RANK[a.status] ? g.status : a.status;
+        var res = { gyro: g, acc: a, status: worst, medianMs: g.medianMs, p95Ms: Math.max(g.p95Ms || 0, a.p95Ms || 0), hz: Math.min(g.hz, a.hz), time: new Date().toISOString() };
+        S.r.tc2[src] = res; save();
+        live.innerHTML = ''; $('#out').innerHTML = tc2Html(res); haptic(worst === 'FAIL' ? 'error' : 'success');
+      }).catch(function (e) { if (e.message !== 'cancelled') live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>'; })
+        .then(function () { btn.disabled = false; Sensors.stop(); });
+    };
+  };
+  function tc2Html(r) {
+    function rows(x) {
+      return '<td>' + x.samples + '</td><td>' + f1(x.hz) + '</td><td>' + f1(x.meanMs) + '</td><td>' + f1(x.medianMs) + '</td><td>' + f1(x.p95Ms) + '</td><td>' + f1(x.maxMs) + '</td><td>' + x.gaps + '</td><td>' + badge(x.status) + '</td>';
+    }
+    return '<div class="card"><div class="bar"><b>Итог (по худшему из двух потоков)</b>' + badge(r.status) + '</div><div class="scroll"><table>' +
+      '<tr><th></th><th>N</th><th>Гц</th><th>ср.</th><th>мед.</th><th>p95</th><th>max</th><th>пропуски</th><th></th></tr>' +
+      '<tr><td>Гироскоп</td>' + rows(r.gyro) + '</tr><tr><td>Акселер.</td>' + rows(r.acc) + '</tr></table></div>' +
+      '<p class="hint">Интервалы в мс. Пропуск — интервал больше 2× медианы. PASS: медиана ≤ 25 мс и p95 ≤ 40 мс; WARN: медиана ≤ 50 мс.</p></div>';
+  }
+
+  // ================= TC3 =================
+  SCREENS.tc3 = function (el) {
+    el.innerHTML = '<div class="card">Положите телефон <b>экраном вверх</b> на стол и не трогайте <b>5 секунд</b>. ' +
+      'Узнаем: включает ли акселерометр гравитацию и каков дрейф гироскопа. От этого зависит детектор полёта в TC6, а смещение гироскопа будет вычитаться в TC4/TC6.</div>' +
+      '<button class="big" id="start">Старт</button><div id="live"></div><div id="out"></div>';
+    if (S.r.tc3[S.src]) $('#out').innerHTML = tc3Html(S.r.tc3[S.src], S.src);
+    $('#start').onclick = function () {
+      var src = S.src, perm = src === 'B' ? Sensors.requestMotionPermission() : null;
+      var run = newRun(), btn = this; btn.disabled = true; var live = $('#live');
+      countdown(live, 3, 'Экраном вверх, на стол', run).then(function () {
+        return Promise.resolve(perm).then(function (p) { return Sensors.start(src, p); });
+      }).then(function (st) {
+        if (!st.gyro.ok || !st.acc.ok) throw new Error('Нужны оба датчика: ' + (st.gyro.err || '') + ' ' + (st.acc.err || ''));
+        return sleep(300, run).then(function () {
+          var rec = recorder(); run.cleanup.push(rec.stop);
+          live.innerHTML = '<div class="live small">Измеряю 5 с…</div>';
+          return sleep(5000, run).then(function () { rec.stop(); return rec.buf; });
+        });
+      }).then(function (buf) {
+        Sensors.stop();
+        var mags = buf.a.map(C.mag), md = C.describe(mags);
+        var res = { nAcc: buf.a.length, nGyro: buf.g.length, accMag: md, accAxes: {}, gyroBias: {}, gyroNoise: {}, time: new Date().toISOString() };
+        AX.forEach(function (k) {
+          res.accAxes[k] = C.describe(buf.a.map(function (s) { return s[k]; })).mean;
+          var d = C.describe(buf.g.map(function (s) { return s[k]; }));
+          res.gyroBias[k] = d.mean; res.gyroNoise[k] = d.std;
+        });
+        var cls = C.classifyGravity(md.mean);
+        res.gravity = cls;
+        // если акселерометр отдаёт g, а не м/с² — применяем поправку и пересчитываем
+        if (cls.units === 'g') {
+          S.calib[src].acc *= cls.scale;
+          res.unitFix = 'Модуль ≈ 1 → датчик отдаёт ускорение в g. Применена поправка ×' + cls.scale.toFixed(3) + ' (теперь м/с²).';
+          res.accMag = C.describe(mags.map(function (m) { return m * cls.scale; }));
+          AX.forEach(function (k) { res.accAxes[k] *= cls.scale; });
+        }
+        var maxBias = Math.max.apply(null, AX.map(function (k) { return Math.abs(res.gyroBias[k]); }));
+        res.maxBias = maxBias;
+        res.status = buf.g.length < 5 ? 'FAIL' : maxBias < 2 ? 'PASS' : maxBias < 5 ? 'WARN' : 'FAIL';
+        res.bias = res.gyroBias;
+        S.r.tc3[src] = res; save();
+        live.innerHTML = ''; $('#out').innerHTML = tc3Html(res, src); haptic('success');
+      }).catch(function (e) { if (e.message !== 'cancelled') live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>'; })
+        .then(function () { btn.disabled = false; Sensors.stop(); });
+    };
+  };
+  function tc3Html(r, src) {
+    var g = r.gravity, verdict;
+    if (g.mode === 'with') verdict = 'Акселерометр <b>включает гравитацию</b> (|a| ≈ ' + f2(r.accMag.mean) + ' м/с²). Детектор полёта в TC6: <b>полёт = |a| &lt; ~3 м/с²</b> (свободное падение).';
+    else if (g.mode === 'without') verdict = 'Акселерометр <b>НЕ включает гравитацию</b> (|a| ≈ ' + f2(r.accMag.mean) + '). Детектор полёта в TC6: <b>полёт = |a| ≈ 9.8</b>.';
+    else verdict = '<span class="bad">Модуль ' + f2(r.accMag.mean) + ' не похож ни на 9.8, ни на 0, ни на 1 g.</span> Проверьте, что телефон лежал неподвижно, или единицы датчика необычные.';
+    return '<div class="card"><div class="bar"><b>Итог</b>' + badge(r.status) + '</div><p>' + verdict + '</p>' +
+      (r.unitFix ? '<p class="ok">' + esc(r.unitFix) + '</p>' : '') +
+      '<table><tr><th></th><th>x</th><th>y</th><th>z</th></tr>' +
+      '<tr><td>Ускорение, м/с²</td><td>' + f2(r.accAxes.x) + '</td><td>' + f2(r.accAxes.y) + '</td><td>' + f2(r.accAxes.z) + '</td></tr>' +
+      '<tr><td>Смещение гиро, °/с</td><td>' + f2(r.gyroBias.x) + '</td><td>' + f2(r.gyroBias.y) + '</td><td>' + f2(r.gyroBias.z) + '</td></tr>' +
+      '<tr><td>Шум гиро (σ), °/с</td><td>' + f2(r.gyroNoise.x) + '</td><td>' + f2(r.gyroNoise.y) + '</td><td>' + f2(r.gyroNoise.z) + '</td></tr></table>' +
+      '<p class="hint">|a|: среднее ' + f2(r.accMag.mean) + ', σ ' + f2(r.accMag.std) + ' м/с². Сэмплов: гиро ' + r.nGyro + ', аксел ' + r.nAcc +
+      '. PASS: смещение гироскопа &lt; 2 °/с по каждой оси. Источник ' + src + '.</p></div>';
+  }
+
+  // ================= TC4 =================
+  SCREENS.tc4 = function (el) {
+    var o = S.tc4opt;
+    el.innerHTML = '<div class="card">Поверните телефон <b>ровно на 360°</b> вокруг выбранной оси и остановите. ' +
+      '<b>Z</b> — на столе, как пластинку (удобно приложить к краю книги). <b>X</b> — через «верх» (кувырок вперёд), <b>Y</b> — через бок. ' +
+      'Тест сам заметит конец вращения (0.6 с покоя), можно нажать «Стоп».</div>' +
+      '<div class="hint">Ось</div>' + opts('axis', [['z', 'Z (на столе)'], ['x', 'X'], ['y', 'Y']], o.axis) +
+      '<div class="hint">Режим</div>' + opts('mode', [['slow', 'Медленно ~2 с'], ['fast', 'Быстро ~0.5 с']], o.mode) +
+      (S.r.tc3[S.src] ? '<p class="hint">Смещение гироскопа из TC3 будет вычтено.</p>' : '<p class="hint">Совет: сначала пройдите TC3 — тогда смещение гироскопа будет вычтено.</p>') +
+      '<button class="big" id="start">Старт</button><button class="big stop" id="stop" style="display:none">Стоп</button>' +
+      '<div id="live"></div><div id="out"></div><div id="hist"></div>';
+    bindOpts(el, function (k, v) { S.tc4opt[k] = v; save(); });
+    renderTc4Hist();
+    $('#start').onclick = function () {
+      var src = S.src, axis = S.tc4opt.axis, mode = S.tc4opt.mode;
+      var perm = src === 'B' ? Sensors.requestMotionPermission() : null;
+      var run = newRun(), btn = this; btn.disabled = true; var live = $('#live'); $('#out').innerHTML = '';
+      var bias = (S.r.tc3[src] && S.r.tc3[src].bias) || { x: 0, y: 0, z: 0 };
+      var stopBtn = $('#stop'), manualStop = null;
+      countdown(live, 2, 'Держите неподвижно в исходном положении', run).then(function () {
+        return Promise.resolve(perm).then(function (p) { return Sensors.start(src, p); });
+      }).then(function (st) {
+        if (!st.gyro.ok) throw new Error('Гироскоп не стартовал: ' + st.gyro.err);
+        return new Promise(function (resolve, reject) {
+          var ang = { x: 0, y: 0, z: 0 }, prev = null, motionStart = null, motionEnd = null, lastFast = null, peak = 0, t0 = performance.now();
+          var rec = recorder(function (s) {
+            if (s.k !== 'g') return;
+            var w = { x: s.x - bias.x, y: s.y - bias.y, z: s.z - bias.z }, m = C.mag(w);
+            if (prev) { var dt = (s.t - prev.t) / 1000; AX.forEach(function (k) { ang[k] += (w[k] + prev.w[k]) / 2 * dt; }); }
+            prev = { t: s.t, w: w };
+            if (m > peak) peak = m;
+            if (m > 40) { if (motionStart == null) motionStart = s.t; lastFast = s.t; }
+            if (motionStart != null && m < 15 && s.t - lastFast > 600) finish('auto');
+            if (s.t - t0 > 15000) finish('timeout');
+          });
+          run.cleanup.push(rec.stop);
+          var raf = setInterval(function () {
+            live.innerHTML = '<div class="live">' + f0(Math.abs(ang[axis])) + '°</div><div class="hint" style="text-align:center">x ' + f0(ang.x) + '° · y ' + f0(ang.y) + '° · z ' + f0(ang.z) + '° · ' +
+              (motionStart == null ? 'жду начала вращения…' : 'вращение') + '</div>';
+          }, 60);
+          run.cleanup.push(function () { clearInterval(raf); });
+          stopBtn.style.display = ''; manualStop = function () { finish('manual'); }; stopBtn.onclick = manualStop;
+          var finished = false;
+          function finish(how) {
+            if (finished) return; finished = true;
+            clearInterval(raf); rec.stop(); stopBtn.style.display = 'none';
+            motionEnd = lastFast;
+            resolve({ buf: rec.buf, how: how, motionStart: motionStart, motionEnd: motionEnd, peak: peak });
+          }
+        });
+      }).then(function (r) {
+        Sensors.stop();
+        var ang = C.integrateGyro(r.buf.g, { bias: bias });
+        var res = { axis: axis, mode: mode, angle: { x: ang.x, y: ang.y, z: ang.z }, onAxis: Math.abs(ang[axis]),
+          err: Math.abs(Math.abs(ang[axis]) - 360), dominant: C.dominantAxis(ang), durationMs: r.motionStart != null ? r.motionEnd - r.motionStart : null,
+          peak: ang.peak, n: ang.n, gaps: ang.gaps, stop: r.how, time: new Date().toISOString() };
+        res.status = C.gradeTurn(ang, axis);
+        res.unitHint = C.gyroScaleHint(ang[axis], 360);
+        S.r.tc4[src].push(res); save();
+        live.innerHTML = '';
+        $('#out').innerHTML = tc4Html(res, src); renderTc4Hist(); haptic(res.status === 'PASS' ? 'success' : 'warning');
+        var fix = $('#fixUnits');
+        if (fix) fix.onclick = function () {
+          S.calib[src].gyro *= res.unitHint; save();
+          toast('Поправка ×' + res.unitHint.toFixed(4) + ' применена. Повторите TC3 и TC4.');
+          go('tc4');
+        };
+      }).catch(function (e) { if (e.message !== 'cancelled') live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>'; })
+        .then(function () { btn.disabled = false; $('#stop') && ($('#stop').style.display = 'none'); Sensors.stop(); });
+    };
+  };
+  function tc4Html(r, src) {
+    var dur = r.durationMs != null ? f2(r.durationMs / 1000) + ' с' : '—';
+    var axisOk = r.dominant === r.axis;
+    return '<div class="card"><div class="bar"><b>Итог: ' + f1(r.onAxis) + '° вокруг ' + r.axis.toUpperCase() + '</b>' + badge(r.status) + '</div>' +
+      '<table><tr><td>Ошибка</td><td>' + f1(r.err) + '°</td></tr>' +
+      '<tr><td>Углы x / y / z</td><td>' + f0(r.angle.x) + ' / ' + f0(r.angle.y) + ' / ' + f0(r.angle.z) + '°</td></tr>' +
+      '<tr><td>Доминирующая ось</td><td class="' + (axisOk ? 'ok' : 'bad') + '">' + r.dominant.toUpperCase() + (axisOk ? ' — совпадает' : ' — НЕ совпадает с выбранной') + '</td></tr>' +
+      '<tr><td>Длительность вращения</td><td>' + dur + ' (режим: ' + (r.mode === 'slow' ? 'медленно' : 'быстро') + ')</td></tr>' +
+      '<tr><td>Пик скорости</td><td>' + f0(r.peak) + ' °/с</td></tr>' +
+      '<tr><td>Сэмплов / дыр &gt;250 мс</td><td>' + r.n + ' / ' + r.gaps + '</td></tr></table>' +
+      (r.unitHint !== 1 ? '<p class="bad">Угол отличается от 360° примерно в 57.3 раза — перепутаны рад/с и град/с в источнике ' + src + '.</p><button class="big sec" id="fixUnits">Применить поправку ×' + r.unitHint.toFixed(4) + '</button>' : '') +
+      (!axisOk && r.status !== 'PASS' ? '<p class="hint">Если ось систематически «не та» — значит, оси источника не совпадают с осями устройства (это и проверяем).</p>' : '') +
+      '<p class="hint">PASS: 360° ± 15° и вращение пришлось на выбранную ось.</p></div>';
+  }
+  function renderTc4Hist() {
+    var h = $('#hist'); if (!h) return;
+    var list = S.r.tc4[S.src];
+    if (!list.length) { h.innerHTML = ''; return; }
+    h.innerHTML = '<div class="card"><b>История попыток (' + S.src + ')</b><div class="scroll"><table><tr><th>#</th><th>ось</th><th>режим</th><th>угол</th><th>ошибка</th><th>время</th><th></th></tr>' +
+      list.map(function (r, i) { return '<tr><td>' + (i + 1) + '</td><td>' + r.axis.toUpperCase() + '</td><td>' + (r.mode === 'slow' ? 'медл.' : 'быстро') + '</td><td>' + f0(r.onAxis) + '°</td><td>' + f0(r.err) + '°</td><td>' + (r.durationMs != null ? f2(r.durationMs / 1000) : '—') + ' с</td><td>' + badge(r.status) + '</td></tr>'; }).reverse().join('') +
+      '</table></div><button class="big sec" id="clr4">Очистить историю ' + S.src + '</button></div>';
+    $('#clr4').onclick = function () { S.r.tc4[S.src] = []; save(); renderTc4Hist(); };
+  }
+
+  // ================= TC5 =================
+  SCREENS.tc5 = function (el) {
+    el.innerHTML = '<div class="card">Крепко возьмите телефон (лучше с ремешком/над кроватью). После обратного отсчёта <b>5 секунд</b> крутите его в руке ' +
+      '<b>так быстро, как можете</b> — вокруг любой оси, лучше по очереди всех. Ищем пик угловой скорости и потолок, где датчик обрезает сигнал.</div>' +
+      '<button class="big" id="start">Старт</button><div id="live"></div><div id="out"></div>';
+    if (S.r.tc5[S.src]) $('#out').innerHTML = tc5Html(S.r.tc5[S.src]);
+    $('#start').onclick = function () {
+      var src = S.src, perm = src === 'B' ? Sensors.requestMotionPermission() : null;
+      var run = newRun(), btn = this; btn.disabled = true; var live = $('#live');
+      countdown(live, 3, 'Приготовьтесь крутить', run).then(function () {
+        return Promise.resolve(perm).then(function (p) { return Sensors.start(src, p); });
+      }).then(function (st) {
+        if (!st.gyro.ok) throw new Error('Гироскоп не стартовал: ' + st.gyro.err);
+        haptic('warning');
+        var peak = 0;
+        var rec = recorder(function (s) { if (s.k === 'g') peak = Math.max(peak, C.mag(s)); });
+        run.cleanup.push(rec.stop);
+        var t0 = performance.now();
+        var tick = setInterval(function () {
+          live.innerHTML = '<div class="live">КРУТИТЕ! ' + f1(5 - (performance.now() - t0) / 1000) + '</div><div class="hint" style="text-align:center">пик |ω| ' + f0(peak) + ' °/с</div>';
+        }, 100);
+        run.cleanup.push(function () { clearInterval(tick); });
+        return sleep(5000, run).then(function () { clearInterval(tick); rec.stop(); return rec.buf; });
+      }).then(function (buf) {
+        Sensors.stop(); haptic('success');
+        var res = { axes: {}, n: buf.g.length, time: new Date().toISOString() };
+        res.rate = C.intervalStats(buf.g.map(function (s) { return s.t; }));
+        var ceilings = [];
+        AX.forEach(function (k) {
+          var vals = buf.g.map(function (s) { return s[k]; });
+          var sat = C.detectSaturation(vals);
+          res.axes[k] = { peak: sat.peak, saturated: sat.saturated, ceiling: sat.ceiling, longestRun: sat.longestRun };
+          if (sat.saturated) ceilings.push(sat.ceiling);
+        });
+        res.peakMag = buf.g.reduce(function (m, s) { return Math.max(m, C.mag(s)); }, 0);
+        res.ceiling = ceilings.length ? Math.min.apply(null, ceilings) : null;
+        res.status = !buf.g.length ? 'FAIL' : (res.ceiling != null && res.ceiling < 1500) ? 'WARN' : 'PASS';
+        S.r.tc5[src] = res; save();
+        live.innerHTML = ''; $('#out').innerHTML = tc5Html(res);
+      }).catch(function (e) { if (e.message !== 'cancelled') live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>'; })
+        .then(function () { btn.disabled = false; Sensors.stop(); });
+    };
+  };
+  function tc5Html(r) {
+    var rows = AX.map(function (k) {
+      var a = r.axes[k];
+      return '<tr><td>' + k.toUpperCase() + '</td><td>' + f0(a.peak) + '</td><td>' + f2(a.peak / 360) + '</td><td>' + (a.saturated ? '<span class="bad">да, ' + f0(a.ceiling) + ' °/с</span>' : 'нет') + '</td><td>' + a.longestRun + '</td></tr>';
+    }).join('');
+    return '<div class="card"><div class="bar"><b>Итог</b>' + badge(r.status) + '</div><table><tr><th>Ось</th><th>пик °/с</th><th>об/с</th><th>насыщение</th><th>серия</th></tr>' + rows + '</table>' +
+      '<p>Пик |ω| (все оси): <b>' + f0(r.peakMag) + ' °/с = ' + f2(r.peakMag / 360) + ' об/с</b>.<br>' +
+      (r.ceiling != null ? 'Обнаружен потолок датчика: <b>' + f0(r.ceiling) + ' °/с</b> (' + f2(r.ceiling / 360) + ' об/с).' : 'Потолок не обнаружен — значит, вы не докрутили до предела датчика (или он выше достигнутого пика).') + '</p>' +
+      '<p class="hint">Частота во время вращения: ' + f1(r.rate.hz) + ' Гц, p95 интервала ' + f1(r.rate.p95Ms) + ' мс. «Серия» — сколько сэмплов подряд сидят на максимуме. WARN: потолок ниже 1500 °/с.</p></div>';
+  }
+
+  // ================= TC6 =================
+  var series = null;
+  SCREENS.tc6 = function (el) {
+    var o = S.tc6opt, tc3 = S.r.tc3[S.src];
+    var autoG = tc3 && tc3.gravity && tc3.gravity.mode !== 'unknown' ? tc3.gravity.mode : null;
+    el.innerHTML = '<div class="warnbox">⚠️ Бросайте ТОЛЬКО над кроватью или диваном, невысоко (20–50 см). Ловите двумя руками или дайте упасть на мягкое.</div>' +
+      '<div class="card">Выберите, что собираетесь сделать, нажмите «Начать серию» и делайте броски: детектор сам найдёт полёт. ' +
+      'Между бросками можно менять ось и обороты. Серия — 10 бросков.</div>' +
+      '<div class="hint">Ось вращения</div>' + opts('axis', [['x', 'X (кувырок)'], ['y', 'Y (через бок)'], ['z', 'Z (пластинка)']], o.axis) +
+      '<div class="hint">Оборотов</div>' + opts('revs', [['0.5', '0.5'], ['1', '1'], ['1.5', '1.5'], ['2', '2']], o.revs) +
+      '<div class="hint">Детектор полёта (по TC3: ' + (autoG ? (autoG === 'with' ? 'гравитация включена' : 'без гравитации') : 'TC3 не пройден для ' + S.src) + ')</div>' +
+      opts('gravity', [['auto', 'Авто (TC3)'], ['with', '|a| < порога'], ['without', '|a| ≈ 9.8']], o.gravity) +
+      '<div class="hint">Порог, м/с² <input type="number" id="thr" step="0.5" min="0.5" max="9" value="' + o.threshold + '"></div>' +
+      '<button class="big" id="start">Начать серию</button>' +
+      '<div class="row"><button class="big sec" id="undo">Отменить последний</button><button class="big stop" id="stop">Стоп</button></div>' +
+      '<div id="live"></div><div id="out"></div>';
+    bindOpts(el, function (k, v) { S.tc6opt[k] = k === 'revs' ? +v : v; save(); });
+    $('#thr').onchange = function () { S.tc6opt.threshold = Math.max(0.5, +this.value || 3); save(); };
+    renderTc6();
+    $('#undo').onclick = function () {
+      var list = S.r.tc6[S.src]; if (!list.length) return;
+      list.pop(); RAW[S.src].pop(); save(); renderTc6(); toast('Последний бросок удалён');
+    };
+    $('#stop').onclick = function () { cancelRun(); series = null; $('#live').innerHTML = ''; $('#start').disabled = false; };
+    $('#start').onclick = function () {
+      var src = S.src, perm = src === 'B' ? Sensors.requestMotionPermission() : null;
+      var gMode = S.tc6opt.gravity === 'auto' ? (autoG || 'with') : S.tc6opt.gravity;
+      var thr = S.tc6opt.threshold;
+      var bias = (S.r.tc3[src] && S.r.tc3[src].bias) || { x: 0, y: 0, z: 0 };
+      if (S.r.tc6[src].length >= 10) { S.r.tc6[src] = []; RAW[src] = []; save(); }
+      var run = newRun(), btn = this; btn.disabled = true; var live = $('#live');
+      Promise.resolve(perm).then(function (p) { return Sensors.start(src, p); }).then(function (st) {
+        if (!st.gyro.ok || !st.acc.ok) throw new Error('Нужны оба датчика: ' + (st.gyro.err || '') + ' ' + (st.acc.err || ''));
+        series = { src: src, buf: { g: [], a: [] }, lastCheck: 0 };
+        var detOpts = { gravity: gMode, threshold: thr, tolerance: 3, debounce: 2, minDurationMs: 120 };
+        var rec = recorder(function (s) {
+          var b = series.buf; b[s.k].push(s);
+          if (s.t - series.lastCheck < 50) return;   // анализируем буфер не чаще 20 раз/с
+          series.lastCheck = s.t;
+          var fl = C.detectFlights(b.a, detOpts);
+          var open = fl.length && fl[fl.length - 1].open;
+          var done = fl.filter(function (f) { return !f.open; });
+          live.innerHTML = open ? '<div class="flight">В ПОЛЁТЕ</div>' :
+            '<div class="live small">Готов к броску ' + (S.r.tc6[src].length + 1) + ' / 10</div><div class="hint" style="text-align:center">|a| = ' + f1(C.mag(b.a[b.a.length - 1] || { x: 0, y: 0, z: 0 })) + ' м/с² · детектор: ' + (gMode === 'with' ? '|a| < ' + thr : '|a| ≈ 9.8') + '</div>';
+          if (done.length && s.t - done[done.length - 1].t1 > 600) {
+            finalizeThrow(done[done.length - 1], b, src, bias, gMode, thr);
+            // начинаем новый буфер после приземления
+            var cut = done[done.length - 1].t1 + 600;
+            series.buf = { g: b.g.filter(function (x) { return x.t > cut; }), a: b.a.filter(function (x) { return x.t > cut; }) };
+            if (S.r.tc6[src].length >= 10) { haptic('success'); cancelRun(); series = null; btn.disabled = false; live.innerHTML = '<div class="card">Серия завершена.</div>'; }
+          } else if (!open && b.a.length && b.a[b.a.length - 1].t - b.a[0].t > 8000) {
+            var keep = s.t - 3000;   // нет полёта — держим только последние 3 с
+            series.buf = { g: b.g.filter(function (x) { return x.t > keep; }), a: b.a.filter(function (x) { return x.t > keep; }) };
+          }
+        });
+        run.cleanup.push(rec.stop);
+      }).catch(function (e) { btn.disabled = false; live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>'; Sensors.stop(); });
+    };
+  };
+  function finalizeThrow(fl, buf, src, bias, gMode, thr) {
+    var declared = { axis: S.tc6opt.axis, revs: +S.tc6opt.revs };
+    var ang = C.integrateGyro(buf.g, { t0: fl.t0, t1: fl.t1, bias: bias });
+    var ev = C.evaluateThrow(ang, declared, ang.n);
+    var flightMs = fl.t1 - fl.t0;
+    var t = { i: S.r.tc6[src].length + 1, declared: declared, flightMs: flightMs, heightCm: C.heightFromFlight(flightMs) * 100,
+      nGyro: ang.n, nAcc: fl.nAcc, peak: ang.peak, angle: { x: ang.x, y: ang.y, z: ang.z }, path: ang.path,
+      recognized: ev.recognized, errDeg: ev.errDeg, tolDeg: ev.tolDeg, axisOk: ev.axisOk, pass: ev.pass,
+      minMag: fl.minMag, meanMag: fl.meanMag, detector: { gravity: gMode, threshold: thr }, gaps: ang.gaps, time: new Date().toISOString() };
+    S.r.tc6[src].push(t); save();
+    var w0 = fl.t0 - 500, w1 = fl.t1 + 500;
+    var raw = { src: src, i: t.i, declared: declared, t0: fl.t0, t1: fl.t1,
+      g: buf.g.filter(function (s) { return s.t >= w0 && s.t <= w1; }).map(function (s) { return [+(s.t - fl.t0).toFixed(2), s.x, s.y, s.z]; }),
+      a: buf.a.filter(function (s) { return s.t >= w0 && s.t <= w1; }).map(function (s) { return [+(s.t - fl.t0).toFixed(2), s.x, s.y, s.z]; }) };
+    RAW[src].push(raw); lastThrowRaw = raw;
+    haptic(t.pass ? 'success' : 'error');
+    renderTc6();
+  }
+  function renderTc6() {
+    var out = $('#out'); if (!out) return;
+    var list = S.r.tc6[S.src], st = C.seriesStats(list);
+    if (!list.length) { out.innerHTML = '<p class="hint">Бросков пока нет (' + S.src + ').</p>'; return; }
+    var rows = list.slice().reverse().map(function (t) {
+      return '<tr><td>' + t.i + '</td><td>' + f0(t.flightMs) + '</td><td>' + f0(t.heightCm) + '</td><td>' + t.nGyro + '</td><td>' + f0(t.peak) + '</td>' +
+        '<td>' + f0(t.angle.x) + '/' + f0(t.angle.y) + '/' + f0(t.angle.z) + '</td><td>' + t.recognized.axis.toUpperCase() + ' ' + t.recognized.revs + '</td>' +
+        '<td>' + t.declared.axis.toUpperCase() + ' ' + t.declared.revs + '</td><td>' + f0(t.errDeg) + '</td><td>' + f1(t.minMag) + '</td><td>' + badge(t.pass ? 'PASS' : 'FAIL') + '</td></tr>';
+    }).join('');
+    out.innerHTML = '<div class="card"><div class="bar"><b>Серия ' + S.src + ': ' + st.passes + ' из ' + st.n + ' успешно</b>' + seriesBadge(st) + '</div>' +
+      '<div class="scroll"><table><tr><th>#</th><th>полёт мс</th><th>h см</th><th>N гиро</th><th>пик °/с</th><th>угол x/y/z °</th><th>распознано</th><th>заявлено</th><th>ошибка °</th><th>min|a|</th><th></th></tr>' + rows + '</table></div>' +
+      '<p class="hint">h = g·t²/8. Успех: ≥ 15 сэмплов гироскопа в полёте, ось совпала, ошибка ≤ 45° на оборот (для 0.5 — 45°). PASS серии: ≥ 8 из 10. ' +
+      'min|a| — минимальный модуль ускорения в полёте: если он заметно выше 0, это центростремительное ускорение от вращения (датчик не в центре масс).</p></div>';
+  }
+
+  // ================= TC7 =================
+  function summarize(src) {
+    var r = S.r, t4 = r.tc4[src], t6 = C.seriesStats(r.tc6[src]);
+    var tc1ok = r.tc1 ? (r.tc1.okSources || []).indexOf(src) >= 0 : null;
+    var available = tc1ok === true || !!(r.tc2[src] && r.tc2[src].gyro.samples > 1);
+    return { available: available,
+      tc2: r.tc2[src] ? { status: r.tc2[src].status, medianMs: r.tc2[src].gyro.medianMs, p95Ms: r.tc2[src].p95Ms, hz: r.tc2[src].hz } : null,
+      tc4: { n: t4.length, passes: t4.filter(function (x) { return x.status === 'PASS'; }).length,
+        meanErr: t4.length ? t4.reduce(function (s, x) { return s + x.err; }, 0) / t4.length : NaN },
+      tc6: t6 };
+  }
+  SCREENS.tc7 = function (el) {
+    var a = summarize('A'), b = summarize('B'), rec = C.recommend(a, b);
+    S.r.tc7 = { choice: rec.choice, reasons: rec.reasons, missing: rec.missing, A: a, B: b }; save();
+    function row(name, fa, fb) { return '<tr><td>' + name + '</td><td>' + fa + '</td><td>' + fb + '</td></tr>'; }
+    function t2(s, f) { return s.tc2 ? f(s.tc2) : '—'; }
+    el.innerHTML = '<div class="card"><table><tr><th>Метрика</th><th>A · Telegram</th><th>B · devicemotion</th></tr>' +
+      row('TC2 статус', t2(a, function (x) { return badge(x.status); }), t2(b, function (x) { return badge(x.status); })) +
+      row('TC2 частота, Гц', t2(a, function (x) { return f1(x.hz); }), t2(b, function (x) { return f1(x.hz); })) +
+      row('TC2 медиана, мс', t2(a, function (x) { return f1(x.medianMs); }), t2(b, function (x) { return f1(x.medianMs); })) +
+      row('TC2 p95, мс', t2(a, function (x) { return f1(x.p95Ms); }), t2(b, function (x) { return f1(x.p95Ms); })) +
+      row('TC4 PASS / попыток', a.tc4.passes + ' / ' + a.tc4.n, b.tc4.passes + ' / ' + b.tc4.n) +
+      row('TC4 ср. ошибка, °', f1(a.tc4.meanErr), f1(b.tc4.meanErr)) +
+      row('TC6 успешно', a.tc6.passes + ' / ' + a.tc6.n, b.tc6.passes + ' / ' + b.tc6.n) +
+      row('TC6 статус', seriesBadge(a.tc6), seriesBadge(b.tc6)) +
+      row('TC6 сэмплов в полёте', f1(a.tc6.meanSamples), f1(b.tc6.meanSamples)) +
+      row('TC6 ср. ошибка, °', f1(a.tc6.meanErr), f1(b.tc6.meanErr)) +
+      row('TC6 ср. полёт, мс', f0(a.tc6.meanFlightMs), f0(b.tc6.meanFlightMs)) +
+      '</table></div>' +
+      '<div class="card"><h3 style="margin-top:0">Рекомендация: ' + (rec.choice ? '<span class="ok">источник ' + srcName(rec.choice) + '</span>' : '<span class="bad">нет данных</span>') + '</h3>' +
+      '<ul>' + rec.reasons.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
+      (rec.missing.length ? '<p class="hint">Рекомендация предварительная — не хватает: ' + rec.missing.join(', ') + '.</p>' : '') + '</div>';
+  };
+
+  // ================= ОТЧЁТ =================
+  function parseTgApp(ua) {
+    var m = /Telegram-Android\/([\d.]+)\s*\(([^;]+);\s*Android\s*([\d.]+)/i.exec(ua || '');
+    if (m) return { app: 'Telegram-Android ' + m[1], model: m[2].trim(), os: 'Android ' + m[3] };
+    return { app: null, model: null };
+  }
+  function deviceModel() {
+    var p = parseTgApp(navigator.userAgent);
+    if (p.model) return Promise.resolve(p.model);
+    var uad = navigator.userAgentData;
+    var fromUa = function () {
+      var m = /Android [\d.]+; ([^;)]+?)(?: Build|\))/.exec(navigator.userAgent);
+      if (m) return m[1];
+      if (/iPhone/.test(navigator.userAgent)) return 'iPhone (iOS не раскрывает модель), экран ' + window.screen.width + '×' + window.screen.height + ' @' + devicePixelRatio + 'x';
+      return 'неизвестно';
+    };
+    if (uad && uad.getHighEntropyValues) {
+      return uad.getHighEntropyValues(['model', 'platformVersion']).then(function (v) { return v.model || fromUa(); }).catch(fromUa);
+    }
+    return Promise.resolve(fromUa());
+  }
+  function buildReport() {
+    return deviceModel().then(function (model) {
+      var tc7 = C.recommend(summarize('A'), summarize('B'));
+      return {
+        generatedAt: new Date().toISOString(),
+        device: { model: model, userAgent: navigator.userAgent, screen: window.screen.width + 'x' + window.screen.height, dpr: devicePixelRatio },
+        telegram: { platform: tg ? tg.platform : null, webAppVersion: tg ? tg.version : null, app: parseTgApp(navigator.userAgent).app,
+          isVersionAtLeast_8_0: tgAtLeast('8.0'), colorScheme: tg ? tg.colorScheme : null },
+        unitCalibration: S.calib,
+        tc1: S.r.tc1 || null,
+        tc2: S.r.tc2, tc3: S.r.tc3, tc4: S.r.tc4, tc5: S.r.tc5,
+        tc6: { A: { summary: C.seriesStats(S.r.tc6.A), throws: S.r.tc6.A }, B: { summary: C.seriesStats(S.r.tc6.B), throws: S.r.tc6.B } },
+        tc7: tc7,
+        lastThrowRaw: lastThrowRaw ? { note: 'Последний бросок TC6; t — мс от начала полёта; g в °/с, a в м/с²; оси устройства', columns: ['t_ms', 'x', 'y', 'z'], data: lastThrowRaw } : null
+      };
+    });
+  }
+  function buildCSV() {
+    var rows = [];
+    ['A', 'B'].forEach(function (src) {
+      RAW[src].forEach(function (r) {
+        var dur = r.t1 - r.t0;
+        [['g', r.g], ['a', r.a]].forEach(function (p) {
+          p[1].forEach(function (s) {
+            rows.push([src, r.i, r.declared.axis, r.declared.revs, p[0], s[0], s[1], s[2], s[3], s[0] >= 0 && s[0] <= dur ? 1 : 0]);
+          });
+        });
+      });
+    });
+    rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[5] - b[5]; });
+    return C.toCSV(['source', 'throw', 'declared_axis', 'declared_revs', 'sensor', 't_ms_from_takeoff', 'x', 'y', 'z', 'in_flight'], rows);
+  }
+  function copyText(text, what) {
+    var fallback = function () {
+      var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+      ta.remove();
+      if (ok) toast(what + ' скопирован'); else showManual(text);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { toast(what + ' скопирован в буфер'); }, fallback);
+    else fallback();
+  }
+  function showManual(text) {
+    var o = $('#reportOut'); if (!o) return;
+    o.innerHTML = '<p class="hint">Буфер обмена недоступен. Выделите и скопируйте вручную:</p><textarea readonly></textarea>';
+    o.querySelector('textarea').value = text;
+  }
+  function saveFile(name, text, mime) {
+    if (!RAW.A.length && !RAW.B.length) { toast('Сырых данных нет: сделайте броски в TC6 (данные хранятся до перезапуска)'); return; }
+    var blob = new Blob([text], { type: mime });
+    var file = null; try { file = new File([blob], name, { type: mime }); } catch (e) {}
+    // В WebView Telegram ссылка с download часто не работает: сначала «Поделиться» (сохранить в Файлы), затем ссылка, затем буфер.
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: name }).catch(function (e) { if (e.name !== 'AbortError') copyText(text, 'CSV'); });
+      return;
+    }
+    try {
+      var url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast('Если файл не скачался — используйте «Скопировать CSV»');
+    } catch (e) { copyText(text, 'CSV'); }
+  }
+
+  // ---------- старт ----------
+  initTelegram();
+  render();
+  // для отладки в консоли
+  window.__lab = { S: S, Sensors: Sensors, RAW: RAW, go: go, buildReport: buildReport, buildCSV: buildCSV };
+})();
+</script>
+</body>
+</html>
