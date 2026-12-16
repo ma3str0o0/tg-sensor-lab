@@ -172,34 +172,163 @@
     return out;
   }
 
-  /* Детектор полёта по модулю ускорения.
-     gravity 'with'    — акселерометр видит гравитацию: в свободном падении |a| -> 0,
-                         полёт = |a| < threshold (≈3 м/с²).
-     gravity 'without' — линейное ускорение (гравитация вычтена): в полёте |a| ≈ g,
-                         полёт = | |a| - g | < tolerance.
-     debounce — сколько подряд сэмплов нужно, чтобы сменить состояние
-                (один шумный сэмпл не начинает и не обрывает полёт).
-     Граница полёта — середина между последним «земным» и первым «полётным» сэмплом. */
-  function detectFlights(acc, opts) {
-    opts = opts || {};
+  /* ---------- Механика твёрдого тела ----------
+     В свободном полёте центр масс падает с ускорением g, и акселерометр (он меряет
+     «удельную силу» f = a − g) видит ТОЛЬКО ускорение от вращения вокруг центра масс:
+         f = ω×(ω×r) + ω̇×r,   r — вектор от центра масс до датчика (м), ω в рад/с.
+     Поэтому «|a| < 3» ломается на быстрой закрутке: при 1 об. за 0.45 с и r = 4 см
+     уже ω²r ≈ 8 м/с². Ниже — инструменты, чтобы это ускорение учесть. */
+  var D2R = Math.PI / 180;
+  function cross(a, b) { return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }; }
+
+  /* Угловая скорость (°/с) в момент t — линейная интерполяция; i0 — подсказка для поиска. */
+  function gyroAt(gyro, t) {
+    var n = gyro.length;
+    if (!n) return null;
+    if (t <= gyro[0].t) return gyro[0];
+    if (t >= gyro[n - 1].t) return gyro[n - 1];
+    var lo = 0, hi = n - 1;
+    while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (gyro[mid].t <= t) lo = mid; else hi = mid; }
+    var a = gyro[lo], b = gyro[hi], k = (t - a.t) / (b.t - a.t);
+    return { t: t, x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k };
+  }
+  /* ω (рад/с) и ω̇ (рад/с²) в момент t; ω̇ — центральная разность на ±h мс. */
+  function omegaState(gyro, t, h) {
+    h = h || 12;
+    var c = gyroAt(gyro, t); if (!c) return null;
+    var a = gyroAt(gyro, t - h), b = gyroAt(gyro, t + h), dt = (b.t - a.t) / 1000;
+    var w = { x: c.x * D2R, y: c.y * D2R, z: c.z * D2R };
+    var wd = dt > 0 ? { x: (b.x - a.x) * D2R / dt, y: (b.y - a.y) * D2R / dt, z: (b.z - a.z) * D2R / dt } : { x: 0, y: 0, z: 0 };
+    return { w: w, wd: wd };
+  }
+  /* Ускорение точки r твёрдого тела от вращения: ω×(ω×r) + ω̇×r. */
+  function rigidAccel(w, wd, r) {
+    var c = cross(w, cross(w, r)), d = cross(wd, r);
+    return { x: c.x + d.x, y: c.y + d.y, z: c.z + d.z };
+  }
+
+  /* Строки линейной системы f = A·r для одного сэмпла (A = [ω]×[ω]× + [ω̇]×). */
+  function rigidRows(w, wd) {
+    var e = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }];
+    var cols = e.map(function (u) { return rigidAccel(w, wd, u); });   // столбцы A
+    return [[cols[0].x, cols[1].x, cols[2].x], [cols[0].y, cols[1].y, cols[2].y], [cols[0].z, cols[1].z, cols[2].z]];
+  }
+  function emptyNE() { return { M: [0, 0, 0, 0, 0, 0, 0, 0, 0], v: [0, 0, 0], n: 0, flights: 0 }; }
+  /* Добавить сэмплы полёта в нормальные уравнения AᵀA·r = Aᵀf. */
+  function accumulateNE(ne, acc, gyro, t0, t1, edgeMs) {
+    edgeMs = edgeMs != null ? edgeMs : 25;   // края полёта (отрыв/поимка) не берём
+    var used = 0;
+    for (var i = 0; i < acc.length; i++) {
+      var s = acc[i];
+      if (s.t < t0 + edgeMs || s.t > t1 - edgeMs) continue;
+      var st = omegaState(gyro, s.t); if (!st) continue;
+      var A = rigidRows(st.w, st.wd), f = [s.x, s.y, s.z];
+      for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) {
+        var sum = 0; for (var k = 0; k < 3; k++) sum += A[k][r] * A[k][c];
+        ne.M[r * 3 + c] += sum;
+      }
+      for (r = 0; r < 3; r++) { var sv = 0; for (k = 0; k < 3; k++) sv += A[k][r] * f[k]; ne.v[r] += sv; }
+      used++;
+    }
+    ne.n += used;
+    return used;
+  }
+  /* Решить (AᵀA + λI)·r = Aᵀf. Ридж-регуляризация нужна потому, что при вращении
+     вокруг одной оси составляющая r ВДОЛЬ этой оси не наблюдаема — броски вокруг
+     разных осей вместе делают наблюдаемыми все три компоненты. */
+  function solveNE(ne) {
+    var M = ne.M.slice(), tr = M[0] + M[4] + M[8];
+    if (!(ne.n >= 3) || !(tr > 0)) return null;
+    var lam = 1e-3 * tr / 3;
+    M[0] += lam; M[4] += lam; M[8] += lam;
+    var det = function (m) { return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]); };
+    var D = det(M); if (!D) return null;
+    var res = [];
+    for (var c = 0; c < 3; c++) {
+      var m = M.slice(); for (var r = 0; r < 3; r++) m[r * 3 + c] = ne.v[r];
+      res.push(det(m) / D);
+    }
+    return { x: res[0], y: res[1], z: res[2] };
+  }
+  /* Подгонка плеча r по одному полёту: r и RMS остатка до/после. */
+  function fitLeverArm(acc, gyro, t0, t1) {
+    var ne = emptyNE(), n = accumulateNE(ne, acc, gyro, t0, t1);
+    var r = solveNE(ne); if (!r) return null;
+    return { r: r, n: n, rms: flightResidualRMS(acc, gyro, t0, t1, r), rmsRaw: flightResidualRMS(acc, gyro, t0, t1, null) };
+  }
+  function flightResidualRMS(acc, gyro, t0, t1, r) {
+    var s2 = 0, n = 0;
+    for (var i = 0; i < acc.length; i++) {
+      var s = acc[i]; if (s.t < t0 + 25 || s.t > t1 - 25) continue;
+      var m = r ? freeFallResidual(s, gyro, r) : mag(s);
+      s2 += m * m; n++;
+    }
+    return n ? Math.sqrt(s2 / n) : NaN;
+  }
+  /* |f − ожидаемое ускорение от вращения|: в полёте ≈ 0, в руке ≈ g.
+     Берём меньший из остатков с членом ω̇×r и без него: в свободном полёте момента сил
+     нет и ω̇ гладкое (оба остатка близки), а на отрыве/поимке разностная ω̇ взлетает
+     и даёт фантомный остаток, который укоротил бы полёт на сэмпл-другой. */
+  function freeFallResidual(s, gyro, r) {
+    var st = omegaState(gyro, s.t); if (!st) return mag(s);
+    var zero = { x: 0, y: 0, z: 0 };
+    var c1 = rigidAccel(st.w, st.wd, r), c0 = rigidAccel(st.w, zero, r);
+    var d = function (c) { return Math.sqrt(Math.pow(s.x - c.x, 2) + Math.pow(s.y - c.y, 2) + Math.pow(s.z - c.z, 2)); };
+    return Math.min(d(c1), d(c0));
+  }
+
+  /* Метрика «насколько этот сэмпл похож на полёт» — общая для детектора и живой
+     диагностики на экране. Возвращает {m — что сравниваем, thr — порог, air — полёт?, kind}. */
+  function flightMetric(s, opts) {
     var mode = opts.gravity || 'with';
     var thr = opts.threshold != null ? opts.threshold : 3;
     var tol = opts.tolerance != null ? opts.tolerance : 3;
+    var gyro = opts.gyro && opts.gyro.length ? opts.gyro : null;
+    if (gyro && opts.lever && mode === 'with') {
+      var res = freeFallResidual(s, gyro, opts.lever);
+      return { m: res, thr: thr, air: res < thr, kind: 'residual' };
+    }
+    var extra = 0;
+    if (gyro && opts.leverMax > 0) {
+      var w = gyroAt(gyro, s.t);
+      extra = (w.x * w.x + w.y * w.y + w.z * w.z) * D2R * D2R * opts.leverMax;
+    }
+    var m = mag(s);
+    if (mode === 'with') return { m: m, thr: thr + extra, air: m < thr + extra, kind: extra ? 'adaptive' : 'plain' };
+    return { m: Math.abs(m - G), thr: tol + extra, air: Math.abs(m - G) < tol + extra, kind: extra ? 'adaptive' : 'plain' };
+  }
+
+  /* Детектор полёта.
+     gravity 'with'    — акселерометр видит гравитацию; в полёте f ≈ ускорение от вращения.
+       • opts.gyro + opts.lever {x,y,z} (м): метрика = |f − ω×(ω×r) − ω̇×r|, полёт = метрика < threshold.
+       • opts.gyro + opts.leverMax (м), плеча нет: полёт = |f| < threshold + |ω|²·leverMax
+         (адаптивный порог — грубо, но ловит закрученные броски, чтобы потом подогнать r).
+       • без гироскопа: полёт = |f| < threshold (старое поведение).
+     gravity 'without' — гравитация вычтена ОС: полёт = | |a| − g | < tolerance (+ |ω|²·leverMax).
+     debounce — сколько подряд сэмплов нужно, чтобы сменить состояние.
+     Граница полёта — середина между соседними сэмплами. */
+  function detectFlights(acc, opts) {
+    opts = opts || {};
     var deb = opts.debounce != null ? opts.debounce : 2;
     var minDur = opts.minDurationMs != null ? opts.minDurationMs : 100;
     var maxDur = opts.maxDurationMs != null ? opts.maxDurationMs : 3000;
-    function inAir(m) { return mode === 'with' ? m < thr : Math.abs(m - G) < tol; }
+    function metric(s) { return flightMetric(s, opts); }
+    function inAir(q) { return q.air; }
     function edge(i) { return i === 0 ? acc[0].t : (acc[i - 1].t + acc[i].t) / 2; }
-    var flights = [], air = false, run = 0, cand = -1, cur = null;
+    var flights = [], air = false, run = 0, cand = -1, cur = null, qs = [];
     for (var i = 0; i < acc.length; i++) {
-      var m = mag(acc[i]), f = inAir(m);
+      var q = metric(acc[i]); qs.push(q);
+      var m = mag(acc[i]), f = inAir(q);
       if (!air) {
         if (f) {
           if (run === 0) cand = i;
           if (++run >= deb) {
             air = true; run = 0;
-            cur = { t0: edge(cand), startIdx: cand, minMag: Infinity, sumMag: 0, nAcc: 0 };
-            for (var j = cand; j <= i; j++) { var mj = mag(acc[j]); cur.minMag = Math.min(cur.minMag, mj); cur.sumMag += mj; cur.nAcc++; }
+            cur = { t0: edge(cand), startIdx: cand, minMag: Infinity, sumMag: 0, nAcc: 0, maxThr: 0, minMetric: Infinity };
+            for (var j = cand; j <= i; j++) {
+              var mj = mag(acc[j]); cur.minMag = Math.min(cur.minMag, mj); cur.sumMag += mj; cur.nAcc++;
+              cur.maxThr = Math.max(cur.maxThr, qs[j].thr); cur.minMetric = Math.min(cur.minMetric, qs[j].m);
+            }
           }
         } else run = 0;
       } else {
@@ -217,7 +346,10 @@
         } else {
           run = 0;
         }
-        if (cur && f) { cur.minMag = Math.min(cur.minMag, m); cur.sumMag += m; cur.nAcc++; }
+        if (cur && f) {
+          cur.minMag = Math.min(cur.minMag, m); cur.sumMag += m; cur.nAcc++;
+          cur.maxThr = Math.max(cur.maxThr, q.thr); cur.minMetric = Math.min(cur.minMetric, q.m);
+        }
       }
     }
     if (air && cur) { cur.open = true; cur.t1 = null; flights.push(cur); }
@@ -364,7 +496,9 @@
 
   var Core = { G: G, RAD2DEG: RAD2DEG, AXES: AXES, quantile: quantile, describe: describe, mag: mag,
     intervalStats: intervalStats, gradeRate: gradeRate, integrateGyro: integrateGyro,
-    detectFlights: detectFlights, detectSaturation: detectSaturation, classifyGravity: classifyGravity,
+    detectFlights: detectFlights, detectSaturation: detectSaturation, gyroAt: gyroAt, omegaState: omegaState,
+    rigidAccel: rigidAccel, emptyNE: emptyNE, accumulateNE: accumulateNE, solveNE: solveNE, fitLeverArm: fitLeverArm,
+    freeFallResidual: freeFallResidual, flightMetric: flightMetric, flightResidualRMS: flightResidualRMS, classifyGravity: classifyGravity,
     gyroScaleHint: gyroScaleHint, dominantAxis: dominantAxis, gradeTurn: gradeTurn,
     recognizeThrow: recognizeThrow, evaluateThrow: evaluateThrow, heightFromFlight: heightFromFlight,
     seriesStats: seriesStats, recommend: recommend, toCSV: toCSV, RANK: RANK };
@@ -383,6 +517,7 @@
   var tg = (window.Telegram && window.Telegram.WebApp) || null;
   var AX = C.AXES;
   var STORE_KEY = 'tg-sensor-lab-v1';
+  var VERSION = 'v2 (2026-12-16): детектор полёта с учётом вращения';
 
   // ---------- состояние ----------
   var S = loadState() || {};
@@ -393,7 +528,9 @@
   ['tc4', 'tc6'].forEach(function (k) { S.r[k] = S.r[k] || { A: [], B: [] }; });
   S.tc4opt = S.tc4opt || { axis: 'z', mode: 'slow' };
   S.tc6opt = S.tc6opt || { axis: 'x', revs: 1, gravity: 'auto', threshold: 3 };
+  S.lever = S.lever || { A: null, B: null };   // плечо датчика r и нормальные уравнения по источникам
   var RAW = { A: [], B: [] };   // сырые сэмплы бросков серии (в память, не в localStorage)
+  var MISSED = { A: [], B: [] };   // «чёрный ящик»: 10 с вокруг незасчитанных бросков
   var lastThrowRaw = null;
 
   function loadState() { try { return JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { return null; } }
@@ -667,7 +804,7 @@
 
   // ================= ГЛАВНАЯ =================
   SCREENS.home = function (el) {
-    var html = '<div class="hint">Активный источник: <b>' + srcName(S.src) + '</b>. Переключатель A/B — вверху. ' +
+    var html = '<div class="hint">Версия ' + VERSION + '.</div><div class="hint">Активный источник: <b>' + srcName(S.src) + '</b>. Переключатель A/B — вверху. ' +
       'Значки справа: статус для A и для B.</div>';
     TCS.forEach(function (t) {
       var right = t[0] === 'tc1' ? badge(tcStatus('tc1')) :
@@ -1015,62 +1152,132 @@
   var series = null;
   SCREENS.tc6 = function (el) {
     var o = S.tc6opt, tc3 = S.r.tc3[S.src];
+    if (o.leverCm == null) o.leverCm = 5;
     var autoG = tc3 && tc3.gravity && tc3.gravity.mode !== 'unknown' ? tc3.gravity.mode : null;
     el.innerHTML = '<div class="warnbox">⚠️ Бросайте ТОЛЬКО над кроватью или диваном, невысоко (20–50 см). Ловите двумя руками или дайте упасть на мягкое.</div>' +
       '<div class="card">Выберите, что собираетесь сделать, нажмите «Начать серию» и делайте броски: детектор сам найдёт полёт. ' +
-      'Между бросками можно менять ось и обороты. Серия — 10 бросков.</div>' +
+      'Перед каждым броском <b>подержите телефон спокойно ~0.5 с</b>. Бросок не засчитан — нажмите «Не засчитал», это сохранит последние 10 с сырых данных для разбора.</div>' +
       '<div class="hint">Ось вращения</div>' + opts('axis', [['x', 'X (кувырок)'], ['y', 'Y (через бок)'], ['z', 'Z (пластинка)']], o.axis) +
       '<div class="hint">Оборотов</div>' + opts('revs', [['0.5', '0.5'], ['1', '1'], ['1.5', '1.5'], ['2', '2']], o.revs) +
-      '<div class="hint">Детектор полёта (по TC3: ' + (autoG ? (autoG === 'with' ? 'гравитация включена' : 'без гравитации') : 'TC3 не пройден для ' + S.src) + ')</div>' +
-      opts('gravity', [['auto', 'Авто (TC3)'], ['with', '|a| < порога'], ['without', '|a| ≈ 9.8']], o.gravity) +
-      '<div class="hint">Порог, м/с² <input type="number" id="thr" step="0.5" min="0.5" max="9" value="' + o.threshold + '"></div>' +
+      '<div class="hint">Гравитация в акселерометре (TC3: ' + (autoG ? (autoG === 'with' ? 'включена' : 'вычтена') : 'не пройден — определю в начале серии') + ')</div>' +
+      opts('gravity', [['auto', 'Авто'], ['with', 'Включена'], ['without', 'Вычтена']], o.gravity) +
+      '<div class="hint">Порог, м/с² <input type="number" id="thr" step="0.5" min="0.5" max="9" value="' + o.threshold + '"> ' +
+      ' Плечо датчика (нач. оценка), см <input type="number" id="lev" step="1" min="0" max="10" value="' + o.leverCm + '"></div>' +
+      '<div id="leverInfo"></div>' +
       '<button class="big" id="start">Начать серию</button>' +
+      '<button class="big sec" id="miss" style="display:none">Не засчитал — сохранить последние 10 с</button>' +
       '<div class="row"><button class="big sec" id="undo">Отменить последний</button><button class="big stop" id="stop">Стоп</button></div>' +
       '<div id="live"></div><div id="out"></div>';
     bindOpts(el, function (k, v) { S.tc6opt[k] = k === 'revs' ? +v : v; save(); });
     $('#thr').onchange = function () { S.tc6opt.threshold = Math.max(0.5, +this.value || 3); save(); };
-    renderTc6();
+    $('#lev').onchange = function () { S.tc6opt.leverCm = Math.max(0, Math.min(10, +this.value || 0)); save(); };
+    renderLeverInfo(); renderTc6();
     $('#undo').onclick = function () {
       var list = S.r.tc6[S.src]; if (!list.length) return;
-      list.pop(); RAW[S.src].pop(); save(); renderTc6(); toast('Последний бросок удалён');
+      var t = list.pop(); RAW[S.src].pop();
+      var L = S.lever[S.src];
+      if (t.neDelta && L) { neSub(L.ne, t.neDelta); L.flights--; L.r = L.flights > 0 ? C.solveNE(L.ne) : null; }
+      save(); renderLeverInfo(); renderTc6(); toast('Последний бросок удалён');
     };
-    $('#stop').onclick = function () { cancelRun(); series = null; $('#live').innerHTML = ''; $('#start').disabled = false; };
+    $('#stop').onclick = function () { cancelRun(); series = null; $('#live').innerHTML = ''; $('#start').disabled = false; $('#miss').style.display = 'none'; };
+    $('#miss').onclick = function () {
+      if (!series) return;
+      var box = series.box, tEnd = performance.now();
+      var rel = function (arr) { return arr.map(function (s) { return [+(s.t - tEnd).toFixed(2), s.x, s.y, s.z]; }); };
+      MISSED[series.src].push({ src: series.src, i: MISSED[series.src].length + 1, declared: { axis: S.tc6opt.axis, revs: +S.tc6opt.revs },
+        time: new Date().toISOString(), detector: series.detInfo(), g: rel(box.g), a: rel(box.a) });
+      toast('Сохранено: ' + box.a.length + ' сэмплов акселерометра. Попадёт в отчёт и CSV.');
+    };
     $('#start').onclick = function () {
       var src = S.src, perm = src === 'B' ? Sensors.requestMotionPermission() : null;
-      var gMode = S.tc6opt.gravity === 'auto' ? (autoG || 'with') : S.tc6opt.gravity;
+      var gMode = S.tc6opt.gravity === 'auto' ? (autoG || null) : S.tc6opt.gravity;
       var thr = S.tc6opt.threshold;
       var bias = (S.r.tc3[src] && S.r.tc3[src].bias) || { x: 0, y: 0, z: 0 };
       if (S.r.tc6[src].length >= 10) { S.r.tc6[src] = []; RAW[src] = []; save(); }
       var run = newRun(), btn = this; btn.disabled = true; var live = $('#live');
       Promise.resolve(perm).then(function (p) { return Sensors.start(src, p); }).then(function (st) {
         if (!st.gyro.ok || !st.acc.ok) throw new Error('Нужны оба датчика: ' + (st.gyro.err || '') + ' ' + (st.acc.err || ''));
-        series = { src: src, buf: { g: [], a: [] }, lastCheck: 0 };
-        var detOpts = { gravity: gMode, threshold: thr, tolerance: 3, debounce: 2, minDurationMs: 120 };
+        if (gMode) return null;
+        // TC3 не пройден: держим телефон спокойно 0.6 с и смотрим |a| — так узнаём гравитацию и единицы
+        live.innerHTML = '<div class="live small">Держите телефон спокойно…</div>';
+        var probe = recorder(); run.cleanup.push(probe.stop);
+        return sleep(600, run).then(function () {
+          probe.stop();
+          var med = C.describe(probe.buf.a.map(C.mag)).median, cls = C.classifyGravity(med);
+          if (cls.units === 'g') { S.calib[src].acc *= cls.scale; save(); }
+          gMode = cls.mode === 'without' ? 'without' : 'with';
+          return 'Авто: |a| в покое ' + f2(med) + (cls.units === 'g' ? ' (единицы g → поправка ×9.81)' : '') +
+            ' → гравитация ' + (gMode === 'with' ? 'включена' : 'вычтена') + (cls.mode === 'unknown' ? ' (неуверенно — пройдите TC3)' : '');
+        });
+      }).then(function (autoNote) {
+        series = { src: src, buf: { g: [], a: [] }, box: { g: [], a: [] }, lastCheck: 0, note: autoNote };
+        function detOpts() {
+          var L = S.lever[src], o = { gravity: gMode, threshold: thr, tolerance: 3, debounce: 2, minDurationMs: 120, gyro: series.buf.g };
+          if (gMode === 'with' && L && L.r && L.flights >= 2) o.lever = L.r; else o.leverMax = S.tc6opt.leverCm / 100;
+          return o;
+        }
+        series.detInfo = function () { var o = detOpts(); return { gravity: o.gravity, threshold: o.threshold, lever: o.lever || null, leverMax: o.leverMax || 0 }; };
+        $('#miss').style.display = '';
         var rec = recorder(function (s) {
           var b = series.buf; b[s.k].push(s);
+          var bx = series.box; bx[s.k].push(s);
+          if (bx[s.k][0].t < s.t - 10000) bx[s.k].shift();   // чёрный ящик: последние 10 с
           if (s.t - series.lastCheck < 50) return;   // анализируем буфер не чаще 20 раз/с
           series.lastCheck = s.t;
-          var fl = C.detectFlights(b.a, detOpts);
+          var o = detOpts(), fl = C.detectFlights(b.a, o);
           var open = fl.length && fl[fl.length - 1].open;
           var done = fl.filter(function (f) { return !f.open; });
-          live.innerHTML = open ? '<div class="flight">В ПОЛЁТЕ</div>' :
-            '<div class="live small">Готов к броску ' + (S.r.tc6[src].length + 1) + ' / 10</div><div class="hint" style="text-align:center">|a| = ' + f1(C.mag(b.a[b.a.length - 1] || { x: 0, y: 0, z: 0 })) + ' м/с² · детектор: ' + (gMode === 'with' ? '|a| < ' + thr : '|a| ≈ 9.8') + '</div>';
+          if (open) live.innerHTML = '<div class="flight">В ПОЛЁТЕ</div>';
+          else {
+            // живая диагностика: какой сэмпл за 1.5 с был ближе всего к «полёту» и сколько не хватило
+            var best = null, nowA = b.a[b.a.length - 1];
+            for (var i = b.a.length - 1; i >= 0 && b.a[i].t > s.t - 1500; i--) {
+              var q = C.flightMetric(b.a[i], o);
+              if (!best || q.m - q.thr < best.m - best.thr) best = q;
+            }
+            var kind = o.lever ? 'остаток после вычета вращения < ' + f1(thr) : 'адаптивный порог ' + f1(thr) + ' + ω²·' + S.tc6opt.leverCm + ' см';
+            live.innerHTML = '<div class="live small">Готов к броску ' + (S.r.tc6[src].length + 1) + ' / 10</div>' +
+              '<div class="hint" style="text-align:center">|a| сейчас ' + f1(nowA ? C.mag(nowA) : NaN) + ' м/с² · детектор: ' + kind +
+              (best ? '<br>ближе всего к полёту за 1.5 с: ' + f1(best.m) + ' при пороге ' + f1(best.thr) +
+                (best.air ? ' — полёт был, но короче 120 мс' : ' — не хватило ' + f1(best.m - best.thr)) : '') +
+              (series.note ? '<br>' + esc(series.note) : '') + '</div>';
+          }
           if (done.length && s.t - done[done.length - 1].t1 > 600) {
-            finalizeThrow(done[done.length - 1], b, src, bias, gMode, thr);
+            finalizeThrow(done[done.length - 1], b, src, bias, gMode, thr, o);
             // начинаем новый буфер после приземления
             var cut = done[done.length - 1].t1 + 600;
             series.buf = { g: b.g.filter(function (x) { return x.t > cut; }), a: b.a.filter(function (x) { return x.t > cut; }) };
-            if (S.r.tc6[src].length >= 10) { haptic('success'); cancelRun(); series = null; btn.disabled = false; live.innerHTML = '<div class="card">Серия завершена.</div>'; }
+            if (S.r.tc6[src].length >= 10) { haptic('success'); cancelRun(); series = null; btn.disabled = false; $('#miss').style.display = 'none'; live.innerHTML = '<div class="card">Серия завершена.</div>'; }
           } else if (!open && b.a.length && b.a[b.a.length - 1].t - b.a[0].t > 8000) {
             var keep = s.t - 3000;   // нет полёта — держим только последние 3 с
             series.buf = { g: b.g.filter(function (x) { return x.t > keep; }), a: b.a.filter(function (x) { return x.t > keep; }) };
+          } else if (open && b.a.length && b.a[b.a.length - 1].t - fl[fl.length - 1].t0 > 3000) {
+            // «полёт» дольше 3 с — это не полёт (неверный режим/единицы): сбрасываем, чтобы детектор не завис
+            series.buf = { g: [], a: [] };
+            series.note = '«Полёт» длился > 3 с — похоже, неверный режим гравитации или единицы. Пройдите TC3.';
           }
         });
         run.cleanup.push(rec.stop);
-      }).catch(function (e) { btn.disabled = false; live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>'; Sensors.stop(); });
+      }).catch(function (e) {
+        btn.disabled = false; $('#miss').style.display = 'none';
+        if (e.message !== 'cancelled') live.innerHTML = '<div class="card bad">' + esc(e.message) + '</div>';
+        Sensors.stop();
+      });
     };
   };
-  function finalizeThrow(fl, buf, src, bias, gMode, thr) {
+  function neAdd(ne, d) { for (var k = 0; k < 9; k++) ne.M[k] += d.M[k]; for (k = 0; k < 3; k++) ne.v[k] += d.v[k]; ne.n += d.n; }
+  function neSub(ne, d) { for (var k = 0; k < 9; k++) ne.M[k] -= d.M[k]; for (k = 0; k < 3; k++) ne.v[k] -= d.v[k]; ne.n -= d.n; }
+  function renderLeverInfo() {
+    var el = $('#leverInfo'); if (!el) return;
+    var L = S.lever[S.src];
+    el.innerHTML = '<div class="card hint">' + (L && L.r ?
+      'Плечо датчика r по ' + L.flights + ' полётам: x ' + f1(L.r.x * 100) + ', y ' + f1(L.r.y * 100) + ', z ' + f1(L.r.z * 100) + ' см. ' +
+        (L.flights >= 2 ? 'Детектор вычитает ускорение от вращения.' : 'Нужен ещё 1 полёт, чтобы включить точный детектор.') +
+        ' <button class="big sec" id="levReset" style="padding:8px;font-size:14px">Сбросить плечо</button>' :
+      'Плечо датчика ещё не измерено: пока работает адаптивный порог. Каждый пойманный бросок его уточняет; броски вокруг разных осей — лучше всего.') + '</div>';
+    var rb = $('#levReset'); if (rb) rb.onclick = function () { S.lever[S.src] = null; save(); renderLeverInfo(); };
+  }
+  function finalizeThrow(fl, buf, src, bias, gMode, thr, detOpts) {
     var declared = { axis: S.tc6opt.axis, revs: +S.tc6opt.revs };
     var ang = C.integrateGyro(buf.g, { t0: fl.t0, t1: fl.t1, bias: bias });
     var ev = C.evaluateThrow(ang, declared, ang.n);
@@ -1078,7 +1285,22 @@
     var t = { i: S.r.tc6[src].length + 1, declared: declared, flightMs: flightMs, heightCm: C.heightFromFlight(flightMs) * 100,
       nGyro: ang.n, nAcc: fl.nAcc, peak: ang.peak, angle: { x: ang.x, y: ang.y, z: ang.z }, path: ang.path,
       recognized: ev.recognized, errDeg: ev.errDeg, tolDeg: ev.tolDeg, axisOk: ev.axisOk, pass: ev.pass,
-      minMag: fl.minMag, meanMag: fl.meanMag, detector: { gravity: gMode, threshold: thr }, gaps: ang.gaps, time: new Date().toISOString() };
+      minMag: fl.minMag, meanMag: fl.meanMag, maxThr: fl.maxThr,
+      detector: { gravity: gMode, threshold: thr, kind: detOpts.lever ? 'residual' : 'adaptive', leverMax: detOpts.leverMax || 0 },
+      gaps: ang.gaps, time: new Date().toISOString() };
+    // подгонка плеча r по этому полёту; в общую оценку берём только «чистые» полёты
+    if (gMode === 'with') {
+      var fit = C.fitLeverArm(buf.a, buf.g, fl.t0, fl.t1);
+      if (fit) {
+        t.leverFit = { r: fit.r, n: fit.n, rmsBefore: fit.rmsRaw, rmsAfter: fit.rms };
+        if (fit.n >= 5 && fit.rms < 2 && C.mag(fit.r) < 0.12) {
+          var d = C.emptyNE(); C.accumulateNE(d, buf.a, buf.g, fl.t0, fl.t1);
+          var L = S.lever[src] || { ne: C.emptyNE(), flights: 0, r: null };
+          neAdd(L.ne, d); L.flights++; L.r = C.solveNE(L.ne); S.lever[src] = L;
+          t.neDelta = d;
+        }
+      }
+    }
     S.r.tc6[src].push(t); save();
     var w0 = fl.t0 - 500, w1 = fl.t1 + 500;
     var raw = { src: src, i: t.i, declared: declared, t0: fl.t0, t1: fl.t1,
@@ -1086,7 +1308,7 @@
       a: buf.a.filter(function (s) { return s.t >= w0 && s.t <= w1; }).map(function (s) { return [+(s.t - fl.t0).toFixed(2), s.x, s.y, s.z]; }) };
     RAW[src].push(raw); lastThrowRaw = raw;
     haptic(t.pass ? 'success' : 'error');
-    renderTc6();
+    renderLeverInfo(); renderTc6();
   }
   function renderTc6() {
     var out = $('#out'); if (!out) return;
@@ -1095,12 +1317,12 @@
     var rows = list.slice().reverse().map(function (t) {
       return '<tr><td>' + t.i + '</td><td>' + f0(t.flightMs) + '</td><td>' + f0(t.heightCm) + '</td><td>' + t.nGyro + '</td><td>' + f0(t.peak) + '</td>' +
         '<td>' + f0(t.angle.x) + '/' + f0(t.angle.y) + '/' + f0(t.angle.z) + '</td><td>' + t.recognized.axis.toUpperCase() + ' ' + t.recognized.revs + '</td>' +
-        '<td>' + t.declared.axis.toUpperCase() + ' ' + t.declared.revs + '</td><td>' + f0(t.errDeg) + '</td><td>' + f1(t.minMag) + '</td><td>' + badge(t.pass ? 'PASS' : 'FAIL') + '</td></tr>';
+        '<td>' + t.declared.axis.toUpperCase() + ' ' + t.declared.revs + '</td><td>' + f0(t.errDeg) + '</td><td>' + (t.leverFit ? f1(t.leverFit.rmsBefore) + '→' + f1(t.leverFit.rmsAfter) : f1(t.minMag)) + '</td><td>' + (t.detector && t.detector.kind === 'residual' ? 'r' : 'адапт.') + '</td><td>' + badge(t.pass ? 'PASS' : 'FAIL') + '</td></tr>';
     }).join('');
     out.innerHTML = '<div class="card"><div class="bar"><b>Серия ' + S.src + ': ' + st.passes + ' из ' + st.n + ' успешно</b>' + seriesBadge(st) + '</div>' +
-      '<div class="scroll"><table><tr><th>#</th><th>полёт мс</th><th>h см</th><th>N гиро</th><th>пик °/с</th><th>угол x/y/z °</th><th>распознано</th><th>заявлено</th><th>ошибка °</th><th>min|a|</th><th></th></tr>' + rows + '</table></div>' +
+      '<div class="scroll"><table><tr><th>#</th><th>полёт мс</th><th>h см</th><th>N гиро</th><th>пик °/с</th><th>угол x/y/z °</th><th>распознано</th><th>заявлено</th><th>ошибка °</th><th>|a| полёт → после r</th><th>детектор</th><th></th></tr>' + rows + '</table></div>' +
       '<p class="hint">h = g·t²/8. Успех: ≥ 15 сэмплов гироскопа в полёте, ось совпала, ошибка ≤ 45° на оборот (для 0.5 — 45°). PASS серии: ≥ 8 из 10. ' +
-      'min|a| — минимальный модуль ускорения в полёте: если он заметно выше 0, это центростремительное ускорение от вращения (датчик не в центре масс).</p></div>';
+      '«|a| полёт → после r»: среднеквадратичное ускорение в полёте до и после вычета ω×(ω×r)+ω̇×r. Первое число — центростремительное ускорение (датчик не в центре масс); второе должно быть ≈ 0, если модель верна.' + (MISSED[S.src].length ? ' Сохранено незасчитанных: ' + MISSED[S.src].length + '.' : '') + '</p></div>';
   }
 
   // ================= TC7 =================
@@ -1166,11 +1388,14 @@
         device: { model: model, userAgent: navigator.userAgent, screen: window.screen.width + 'x' + window.screen.height, dpr: devicePixelRatio },
         telegram: { platform: tg ? tg.platform : null, webAppVersion: tg ? tg.version : null, app: parseTgApp(navigator.userAgent).app,
           isVersionAtLeast_8_0: tgAtLeast('8.0'), colorScheme: tg ? tg.colorScheme : null },
+        version: VERSION,
         unitCalibration: S.calib,
+        leverArm: { A: S.lever.A && { r: S.lever.A.r, flights: S.lever.A.flights }, B: S.lever.B && { r: S.lever.B.r, flights: S.lever.B.flights } },
         tc1: S.r.tc1 || null,
         tc2: S.r.tc2, tc3: S.r.tc3, tc4: S.r.tc4, tc5: S.r.tc5,
         tc6: { A: { summary: C.seriesStats(S.r.tc6.A), throws: S.r.tc6.A }, B: { summary: C.seriesStats(S.r.tc6.B), throws: S.r.tc6.B } },
         tc7: tc7,
+        missedCaptures: { note: 'Последние 3 «Не засчитал» по источнику; t — мс до нажатия кнопки', columns: ['t_ms', 'x', 'y', 'z'], A: MISSED.A.slice(-3), B: MISSED.B.slice(-3) },
         lastThrowRaw: lastThrowRaw ? { note: 'Последний бросок TC6; t — мс от начала полёта; g в °/с, a в м/с²; оси устройства', columns: ['t_ms', 'x', 'y', 'z'], data: lastThrowRaw } : null
       };
     });
@@ -1187,7 +1412,15 @@
         });
       });
     });
-    rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[5] - b[5]; });
+    ['A', 'B'].forEach(function (src) {
+      MISSED[src].forEach(function (r) {
+        [['g', r.g], ['a', r.a]].forEach(function (p) {
+          p[1].forEach(function (s) { rows.push([src, 'miss' + r.i, r.declared.axis, r.declared.revs, p[0], s[0], s[1], s[2], s[3], '']); });
+        });
+      });
+    });
+    rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : String(a[1]).localeCompare(String(b[1]), 'en', { numeric: true }) || a[5] - b[5]; });
+    // для missN время отсчитано от момента нажатия «Не засчитал» (отрицательное), in_flight пуст
     return C.toCSV(['source', 'throw', 'declared_axis', 'declared_revs', 'sensor', 't_ms_from_takeoff', 'x', 'y', 'z', 'in_flight'], rows);
   }
   function copyText(text, what) {
@@ -1206,7 +1439,7 @@
     o.querySelector('textarea').value = text;
   }
   function saveFile(name, text, mime) {
-    if (!RAW.A.length && !RAW.B.length) { toast('Сырых данных нет: сделайте броски в TC6 (данные хранятся до перезапуска)'); return; }
+    if (!RAW.A.length && !RAW.B.length && !MISSED.A.length && !MISSED.B.length) { toast('Сырых данных нет: сделайте броски в TC6 (данные хранятся до перезапуска)'); return; }
     var blob = new Blob([text], { type: mime });
     var file = null; try { file = new File([blob], name, { type: mime }); } catch (e) {}
     // В WebView Telegram ссылка с download часто не работает: сначала «Поделиться» (сохранить в Файлы), затем ссылка, затем буфер.
@@ -1226,7 +1459,7 @@
   initTelegram();
   render();
   // для отладки в консоли
-  window.__lab = { S: S, Sensors: Sensors, RAW: RAW, go: go, buildReport: buildReport, buildCSV: buildCSV };
+  window.__lab = { S: S, Sensors: Sensors, RAW: RAW, MISSED: MISSED, go: go, buildReport: buildReport, buildCSV: buildCSV };
 })();
 </script>
 </body>

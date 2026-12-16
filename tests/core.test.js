@@ -260,3 +260,81 @@ test('CSV: экранирование', () => {
   const csv = C.toCSV(['a', 'b'], [[1, 'x,y'], [2.5, 'q"q']]);
   assert.equal(csv, 'a,b\n1,"x,y"\n2.5000,"q""q"');
 });
+
+// ================= ВРАЩАЮЩИЙСЯ ПОЛЁТ (механика твёрдого тела) =================
+// Телефон — твёрдое тело, датчик смещён от центра масс на r. В полёте акселерометр
+// видит f = ω×(ω×r) + ω̇×r. Гироскоп и акселерометр опрашиваются в РАЗНЫЕ моменты
+// (как отдельные события Telegram), чтобы проверить интерполяцию.
+const D2R = Math.PI / 180;
+const crs = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+function spinThrow({ axis = 'x', wDeg = 800, r = { x: 0.01, y: 0.04, z: 0.004 }, flightMs = 450, accStep = 20, gyroStep = 20, handSpinDeg = 0, t0 = 0 } = {}) {
+  const T1 = t0 + 1000, T2 = T1 + flightMs, end = T2 + 1000;
+  const omega = t => {                       // °/с
+    const v = { x: 0, y: 0, z: 0 };
+    if (t >= T1 - 120 && t < T1) v[axis] = wDeg * (t - (T1 - 120)) / 120;   // раскрутка в руке
+    else if (t >= T1 && t < T2) { v[axis] = wDeg; v[axis === 'x' ? 'y' : 'x'] = 15; } // полёт (+ лёгкая прецессия)
+    else if (t < T1 - 120) v[axis] = handSpinDeg;
+    return v;
+  };
+  const force = t => {                       // удельная сила в осях устройства
+    if (t >= T1 && t < T2) { const w = omega(t), wr = { x: w.x * D2R, y: w.y * D2R, z: w.z * D2R }; return crs(wr, crs(wr, r)); }
+    if (t >= T1 - 120 && t < T1) return { x: 1, y: 6, z: 22 };              // бросок: рука толкает вверх
+    if (t >= T2 && t < T2 + 60) return { x: 5, y: 8, z: 28 };               // поимка
+    const w = omega(t), wr = { x: w.x * D2R, y: w.y * D2R, z: w.z * D2R }, c = crs(wr, crs(wr, r));
+    return { x: c.x, y: c.y, z: G + c.z };                                   // в руке: гравитация (+ вращение, если крутим)
+  };
+  const acc = [], gyro = [];
+  for (let t = t0; t < end; t += accStep) acc.push({ t, ...force(t) });
+  for (let t = t0 + 7; t < end; t += gyroStep) gyro.push({ t, ...omega(t) });
+  return { acc, gyro, tStart: T1, tEnd: T2, r };
+}
+
+test('закрутка: 1 оборот за 0.45 с при плече 4 см — старый детектор «|a|<3» полёт НЕ видит', () => {
+  const { acc } = spinThrow({});
+  const minA = Math.min(...acc.filter(s => s.t > 1030 && s.t < 1420).map(C.mag));
+  assert.ok(minA > 6, `|a| в полёте ${minA.toFixed(1)} — центростремительное ускорение`);
+  assert.equal(C.detectFlights(acc, { gravity: 'with', threshold: 3 }).length, 0);
+});
+
+test('закрутка: адаптивный порог 3 + ω²·5 см ловит этот полёт', () => {
+  const { acc, gyro, tStart, tEnd } = spinThrow({});
+  const f = C.detectFlights(acc, { gravity: 'with', threshold: 3, gyro, leverMax: 0.05 });
+  assert.equal(f.length, 1);
+  assert.ok(Math.abs(f[0].t0 - tStart) <= 20 && Math.abs(f[0].t1 - tEnd) <= 20, `${f[0].t0}..${f[0].t1}`);
+});
+
+test('плечо r: подгонка по одному полёту вокруг X восстанавливает r⊥X, остаток падает до ~0', () => {
+  const { acc, gyro, tStart, tEnd, r } = spinThrow({});
+  const fit = C.fitLeverArm(acc, gyro, tStart, tEnd);
+  assert.ok(Math.abs(fit.r.y - r.y) < 0.003 && Math.abs(fit.r.z - r.z) < 0.003, JSON.stringify(fit.r));
+  assert.ok(fit.rmsRaw > 6 && fit.rms < 0.6, `до ${fit.rmsRaw.toFixed(2)}, после ${fit.rms.toFixed(2)}`);
+});
+
+test('плечо r: компонента вдоль оси вращения не наблюдаема, броски вокруг X и Z вместе дают все три', () => {
+  const ne = C.emptyNE();
+  const a = spinThrow({ axis: 'x' });
+  const b = spinThrow({ axis: 'z', wDeg: 700, t0: 5000 });
+  C.accumulateNE(ne, a.acc, a.gyro, a.tStart, a.tEnd);
+  const onlyX = C.solveNE(ne);
+  assert.ok(Math.abs(onlyX.x - a.r.x) > 0.005, 'по одному X-броску r.x определить нельзя');
+  C.accumulateNE(ne, b.acc, b.gyro, b.tStart, b.tEnd);
+  const both = C.solveNE(ne);
+  for (const k of ['x', 'y', 'z']) assert.ok(Math.abs(both[k] - a.r[k]) < 0.003, `${k}: ${both[k]} vs ${a.r[k]}`);
+});
+
+test('детектор с плечом r: 2 оборота (|a| в полёте ≈ 20 м/с²) ловятся при пороге 3', () => {
+  const { acc, gyro, tStart, tEnd, r } = spinThrow({ wDeg: 1310, flightMs: 550 });
+  assert.equal(C.detectFlights(acc, { gravity: 'with', threshold: 3 }).length, 0);
+  const f = C.detectFlights(acc, { gravity: 'with', threshold: 3, gyro, lever: r });
+  assert.equal(f.length, 1);
+  assert.ok(Math.abs(f[0].durationMs - 550) <= 25, `длительность ${f[0].durationMs}`);
+  const ang = C.integrateGyro(gyro, { t0: f[0].t0, t1: f[0].t1 });
+  assert.equal(C.evaluateThrow(ang, { axis: 'x', revs: 2 }, ang.n).recognized.revs, 2);
+});
+
+test('детектор с плечом r: быстрое кручение В РУКЕ полётом не считается (остаток ≈ g)', () => {
+  const { acc, gyro, r } = spinThrow({ handSpinDeg: 1000 });
+  const f = C.detectFlights(acc, { gravity: 'with', threshold: 3, gyro, lever: r });
+  assert.equal(f.length, 1, 'только настоящий полёт');
+  assert.ok(f[0].t0 >= 990, 'кручение в руке до броска не попало в полёт');
+});
